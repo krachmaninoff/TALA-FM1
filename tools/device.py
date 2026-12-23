@@ -1,4 +1,5 @@
-"""Local Windows FM-1 candidate builder. Never opens a device."""
+"""Build the FM-1 release on Windows without opening a device."""
+import re
 import hashlib
 import os
 from pathlib import Path
@@ -63,6 +64,16 @@ def windows_host(env, root):
 
 def stage(dest):
     shutil.copytree(ROOT/'platform/device',dest)
+    (dest/'art').mkdir()
+    shutil.copyfile(ROOT/'art/title.png',dest/'art/title.png')
+    # Keep credentials and local checkout paths out of the release metadata.
+    origin = git(ROOT, 'remote', 'get-url', 'origin').decode().strip().removesuffix('.git')
+    match = re.fullmatch(r'(?:https://(?:[^/]+@)?github\.com/|git@github\.com:)([\w-]+/[\w.-]+)', origin)
+    if not match:
+        raise SystemExit('Build from a GitHub clone with an HTTPS or SSH origin.')
+    url = 'https://github.com/' + match[1]
+    with (dest/'fm1.toml').open('a', encoding='utf8') as f:
+        f.write(f'\nrepo = "{url}"\ninstall = "{url}#installation"\n')
     core = dest/'core'
     core.mkdir()
     for name in UNITS:
@@ -110,7 +121,7 @@ def main():
         env = {k:v for k,v in os.environ.items() if not k.startswith(('FM1','GIT_','JIELI_','AC79_'))}
         env.update(PYTHONUTF8='1',GIT_CEILING_DIRECTORIES=str(root.parent))
         windows_host(env,root)
-        cmd = [sys.executable,'tools/build.py','tala']
+        cmd = [sys.executable,'tools/build.py','tala','--release','1.0.0']
         windows_tools(root)
         shutil.copyfile(TC/'lib/clang/23/lib/pi32v2/libclang_rt.builtins.a',root/'builtins.a')
         env.update(FM1B_TOOLCHAIN='open',FM1B_OPEN_TC=str(TC/'bin'),FM1B_OPEN_LDFLAGS='builtins.a')
@@ -121,6 +132,7 @@ def main():
         if run.returncode:
             raise SystemExit(run.returncode)
         out = app/'build'
+        (out/'tala-1.0.0.fwsc').rename(out/'tala.fwsc')
         if 'no 64-bit multiply inlined beside a load' not in run.stdout:
             raise SystemExit('Review Pi32v2 wide multiply/load hazard before using this package')
         subprocess.run([sys.executable,'-B','tools/check_mflasher.py',out/'tala.fwsc',
