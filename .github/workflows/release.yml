@@ -1,11 +1,13 @@
 name: Release
 on:
+  workflow_dispatch:
   push:
-    branches: ['release/*']
+    branches: [main, 'release/*']
     tags: ['v*']
 
 jobs:
   build:
+    if: github.event_name == 'push' || github.ref_type == 'branch'
     uses: zvenson/fm1-build/.github/workflows/build.yml@v1
     permissions:
       contents: write
@@ -15,8 +17,9 @@ jobs:
       build: |
         set -euo pipefail
         case "$GITHUB_REF" in
-          refs/tags/v*) version="${GITHUB_REF#refs/tags/v}" ;;
-          refs/heads/release/*) version="${GITHUB_REF#refs/heads/release/}" ;;
+          refs/tags/v*) args=(--release "${GITHUB_REF#refs/tags/v}") ;;
+          refs/heads/release/*) args=(--release "${GITHUB_REF#refs/heads/release/}") ;;
+          refs/heads/main) args=() ;;
           *) exit 1 ;;
         esac
         python3 -m pip install 'Pillow==13.0.0'
@@ -25,6 +28,6 @@ jobs:
         git -C build/fm1-base submodule update --init bsp
         git clone --no-checkout https://github.com/jvitkauskas/m-flasher.git build/m-flasher
         git -C build/m-flasher checkout --detach 018e3de02f7395f576a5b49f183102e045d09535
-        python3 tools/device.py --release "$version"
+        python3 tools/device.py "${args[@]}"
       test: python3 tools/check_mflasher.py --self-test
       packages: build/release/TALA-*.fwsc
