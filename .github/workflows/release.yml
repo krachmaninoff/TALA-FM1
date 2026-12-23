@@ -28,6 +28,11 @@ jobs:
         git -C build/fm1-base submodule update --init bsp
         git clone --no-checkout https://github.com/jvitkauskas/m-flasher.git build/m-flasher
         git -C build/m-flasher checkout --detach 018e3de02f7395f576a5b49f183102e045d09535
-        python3 tools/device.py "${args[@]}"
+        if ! python3 -u tools/device.py "${args[@]}" 2>&1 | tee build/device.log; then
+          tail -n 25 build/device.log | while IFS= read -r line; do
+            printf '::error title=FM-1 build::%s\n' "${line//%/%25}"
+          done
+          exit 1
+        fi
       test: python3 tools/check_mflasher.py --self-test
       packages: build/release/TALA-*.fwsc
