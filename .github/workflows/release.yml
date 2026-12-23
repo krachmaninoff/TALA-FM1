@@ -34,5 +34,9 @@ jobs:
           printf '::error title=FM-1 build::%s\n' "${detail//$'\n'/%0A}"
           exit 1
         fi
-      test: python3 tools/check_mflasher.py --self-test
+      test: |
+        set -e
+        cc -std=c99 -fsanitize=undefined -fno-sanitize-recover=all -Ibuild -Ibuild/fm1-base/lib -Ibuild/fm1-base/include tests/panel.c -o build/panel
+        build/panel
+        python3 tools/check_mflasher.py --self-test
       packages: build/release/TALA-*.fwsc

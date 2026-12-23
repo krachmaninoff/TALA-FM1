@@ -98,6 +98,18 @@ def stage(dest):
                 '"-DTALA_PI32_SINGLE_CORE", "-Itala/private"]\n')
 
 
+def prepare_fastmath(root):
+    # Soft strikes use negative exponents. Shift the exponent bits as unsigned
+    # in the temporary fm1-base export, and test that exact header on the host.
+    header = root/'include/fastmath.h'
+    source = header.read_bytes()
+    old = b'b.i += n << 23;'
+    if source.count(old) != 1:
+        raise SystemExit('Review fm1-base exponent handling')
+    header.write_bytes(source.replace(old, b'b.i += (uint32_t)n << 23;'))
+    shutil.copyfile(header, BUILD/'fastmath.h')
+
+
 def windows_tools(root):
     # Only the temporary export changes. Keep all upstream eligibility checks.
     p = root/'tools/build.py'
@@ -125,7 +137,7 @@ def linux_toolchain(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--release', default='1.0.0', metavar='X.Y.Z')
+    parser.add_argument('--release', default='1.0.1', metavar='X.Y.Z')
     version = parser.parse_args().release
     expected = identity(version)
     base = BUILD/'fm1-base'
@@ -153,6 +165,7 @@ def main():
         root = Path(tmp).resolve()
         export(base,BASE,root)
         export(bsp,BSP,root/'bsp')
+        prepare_fastmath(root)
         app = root/'tala'
         stage(app)
         env = {k:v for k,v in os.environ.items() if not k.startswith(('FM1','GIT_','JIELI_','AC79_'))}

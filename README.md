@@ -31,7 +31,7 @@ Settings and compositions last for one session. **SAVE** undoes the last Compose
 
 ## Installation
 
-**1.0.0 source release.** The package passed parser and emulator checks for both FM-1 flash revisions (Puya P25Q80 and UC25HQ80). Physical installation and recovery tests are pending. Wait for a hardware-tested package before installing.
+**1.0.1** keeps rapid key re-strikes distinct and smooths the velocity response of the built-in keys. External MIDI retains its full velocity range. Physical testing of key feel, installation and recovery is pending for both FM-1 flash revisions (Puya P25Q80 and UC25HQ80).
 
 Switching firmware can destroy existing projects. TĀLA does not import other firmware's storage, and first boot can erase OTA staging sectors. Before any update, make two full flash backups of your own unit, compare their hashes and verify the recovery procedure with [M-Flasher](https://github.com/jvitkauskas/m-flasher). Use only the normal FM-1 firmware update path with a verified release package. Never select **Flash Bootloader**. For recovery, use only a verified backup from that same unit.
 

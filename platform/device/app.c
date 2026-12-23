@@ -4,6 +4,7 @@
 #include "core/runtime.h"
 #include "core/ingress.h"
 #include "core/display.h"
+#include "panel.h"
 
 #if FM1B_CPU2 || FM1B_BLE || FM1B_WIFI || FM1B_COMPANION
 #error TALA requires single-core operation without radio or companion
@@ -17,7 +18,8 @@
 static TalaRuntime tala_rt;
 static TalaDisplay tala_display;
 static uint16_t tala_pixels[240 * 240] PLAT_POOL;
-static uint32_t tala_keys, tala_buttons, tala_message_ms;
+static TalaPanel tala_panel;
+static uint32_t tala_buttons, tala_message_ms;
 static int tala_message;
 
 #ifdef PLAT_HOST
@@ -43,7 +45,8 @@ static uint32_t tala_now(TalaClock *clock)
 
 void app_init(void)
 {
-    tala_keys = tala_buttons = 0;
+    tala_panel = (TalaPanel){0};
+    tala_buttons = 0;
     tala_message = 0;
 #ifdef PLAT_HOST
     tala_nonzero = 0;
@@ -113,8 +116,6 @@ void app_input_only(void)
     uint32_t held = plat_buttons(), down = held & ~tala_buttons;
     int mute = (held & (1u << B_REC)) != 0;
     if (down & (1u << B_REC)) app_panic();
-    touch_poll();
-    uint32_t keys = touch_keys();
     uint32_t frame = ingress_frame(q);
     if (!mute) {
         if (((held^tala_buttons)&(1u<<B_ENV)) ||
@@ -122,24 +123,13 @@ void app_input_only(void)
             ingress_control(q,frame,T_BEND,(held&(1u<<B_ENV)) ? 1 : -1);
         if (down & (1u<<B_OCTDN)) ingress_control(q,frame,T_OCTAVE,-1);
         if (down & (1u<<B_OCTUP)) ingress_control(q,frame,T_OCTAVE,1);
-        for (unsigned k = 0; k < NKEYS; ++k) {
-            uint32_t bit = 1u << k;
-            if ((keys ^ tala_keys) & bit) {
-                unsigned vel=0;
-                if (keys & bit) {
-                    vel=touch_vel(k);
-                    /* The digital top row's auxiliary contact estimate can be
-                       1 even on a firm key-down. Compress its low end only. */
-                    if (!touch_sensed(k) && vel<64) vel=32+vel/2;
-                }
-                ingress_key(q,frame,53+k,vel);
-            }
-        }
+    }
+    panel_poll(&tala_panel, q, frame, mute);
+    if (!mute) {
         for (unsigned i = 0; i < sizeof buttons / sizeof buttons[0]; ++i)
             if (down & (1u << buttons[i][0]))
                 ingress_control(q, frame, buttons[i][1], 1);
     }
-    tala_keys = keys;
     tala_buttons = held;
     for (int i = 0; i < NE; ++i) {
         int delta = plat_enc(i);
@@ -168,7 +158,7 @@ void app_input_only(void)
         ingress_midi(q, ingress_frame(q), us, port == PORT_USB ? 0 : 1,
                      (pkt >> 8) & 255, (pkt >> 16) & 255, pkt >> 24);
     }
-    plat_leds(held, keys);
+    plat_leds(held, tala_panel.held);
 }
 
 #ifndef PLAT_HOST
