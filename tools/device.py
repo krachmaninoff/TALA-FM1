@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
+from urllib.request import urlopen
 
 
 BASE = "290bd39f75600e425d662f7c448562bc080bf5a1"
@@ -107,6 +109,20 @@ def windows_tools(root):
     p.write_text(text,encoding='utf8')
 
 
+def linux_toolchain(root):
+    package = 'pi32v2-llvm-23.1.8-3-linux-x64'
+    url = f'https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.8-3/{package}.tar.xz'
+    archive = root/'compiler.tar.xz'
+    with urlopen(url, timeout=90) as response:
+        data = response.read(64479168 + 1)
+    if hashlib.sha256(data).hexdigest() != '8d4a54492e2bff33bc9418750c7beba26faa4363df3eb2faab69240d8273488a':
+        raise SystemExit('Unexpected Linux Pi32v2 LLVM archive')
+    archive.write_bytes(data)
+    with tarfile.open(archive) as tar:
+        tar.extractall(root, filter='data')
+    return root/package
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', default='1.0.0', metavar='X.Y.Z')
@@ -144,12 +160,11 @@ def main():
         if os.name == 'nt':
             windows_host(env,root)
             windows_tools(root)
-            shutil.copyfile(TC/'lib/clang/23/lib/pi32v2/libclang_rt.builtins.a',root/'builtins.a')
-            env.update(FM1B_TOOLCHAIN='open',FM1B_OPEN_TC=str(TC/'bin'),FM1B_OPEN_LDFLAGS='builtins.a')
+            compiler = TC
         else:
-            # Use the hash-pinned JieLi archive rather than the runner's rolling compiler.
-            subprocess.run(['bash','tools/setup_toolchain.sh','--only','jieli'],cwd=root,env=env,check=True)
-            env['JIELI_TOOLCHAIN'] = str(root/'.toolchain/jieli/toolchain')
+            compiler = linux_toolchain(root)
+        shutil.copyfile(compiler/'lib/clang/23/lib/pi32v2/libclang_rt.builtins.a',root/'builtins.a')
+        env.update(FM1B_TOOLCHAIN='open',FM1B_OPEN_TC=str(compiler/'bin'),FM1B_OPEN_LDFLAGS='builtins.a')
         cmd = [sys.executable,'tools/build.py','tala','--release',version,'--sdk',str(sdk)]
         run = subprocess.run(cmd,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                              encoding='utf8',errors='replace')

@@ -55,7 +55,7 @@ The scripts verify pinned inputs, including the unsigned Pi32v2 compiler, genera
 
 ### GitHub builds
 
-The [release workflow](.github/workflows/release.yml) builds and attests `TALA-X.Y.Z.fwsc` through [fm1-build](https://github.com/zvenson/fm1-build). A `release/X.Y.Z` branch build saves the firmware and `SHA256SUMS` under Actions. A `vX.Y.Z` tag builds and publishes both files on GitHub Releases. Use three numbers from 0 to 99 without leading zeros. The Linux build uses the JieLi compiler pinned by fm1-base, so its binary can differ from a Windows build.
+The [release workflow](.github/workflows/release.yml) builds and attests `TALA-X.Y.Z.fwsc` through [fm1-build](https://github.com/zvenson/fm1-build). Builds on `main` and `release/X.Y.Z` save the firmware and `SHA256SUMS` under Actions. A `vX.Y.Z` tag builds and publishes both files on GitHub Releases. Use three numbers from 0 to 99 without leading zeros. Both platforms use Pi32v2 LLVM 23.1.8-3.
 
 ## Credits and licence
 
