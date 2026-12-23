@@ -1,0 +1,5 @@
+/build/
+__pycache__/
+/src/partials.h
+/src/jawari.h
+/src/screen_assets.h
