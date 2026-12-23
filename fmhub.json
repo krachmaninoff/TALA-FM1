@@ -2,5 +2,6 @@
   "what": "A shruti box, tanpura drone and synth with 13 instrument sounds for the FM-1. Layer reed and string drones, latch up to four notes, practise with 20 tabla rhythms or sequence chords and pitch bends.",
   "kinds": ["other"],
   "image": "art/title.png",
+  "verify": "hub-f3eec13d",
   "sounds": "own: original synthesis and code-generated wavetables; no third-party recordings or sample banks"
 }
