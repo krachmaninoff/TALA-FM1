@@ -26,5 +26,8 @@ jobs:
         git clone --no-checkout https://github.com/jvitkauskas/m-flasher.git build/m-flasher
         git -C build/m-flasher checkout --detach 018e3de02f7395f576a5b49f183102e045d09535
         python3 tools/device.py --release "$version"
+        if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+          sha256sum "build/release/TALA-$version.fwsc" > build/preview.sha256
+        fi
       test: python3 tools/check_mflasher.py --self-test
-      packages: build/release/TALA-*.fwsc
+      packages: ${{ github.ref_type == 'tag' && 'build/release/TALA-*.fwsc' || 'build/preview.sha256' }}
