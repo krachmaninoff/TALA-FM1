@@ -53,6 +53,10 @@ uv run --no-project --with ziglang==0.14.1 --with pillow==13.0.0 python tools/de
 
 The scripts verify pinned inputs, including the unsigned Pi32v2 compiler, generate the graphics and wavetables, then check the package with M-Flasher's parser. Output: `build/candidates/<hash-prefix>/tala.fwsc`. The builder runs offline after dependencies are cached and never connects to a device.
 
+### GitHub builds
+
+Pushing `release/X.Y.Z` runs the [Ubuntu build](.github/workflows/release.yml) and saves a preview under Actions. Pushing `vX.Y.Z` as a tag publishes `TALA-X.Y.Z.fwsc` and `SHA256SUMS` through [fm1-build](https://github.com/zvenson/fm1-build). Use three numbers from 0 to 99 without leading zeros. The Linux build uses the JieLi compiler pinned by fm1-base, so its binary can differ from a Windows build.
+
 ## Credits and licence
 
 Original code, synthesized sounds and artwork are licensed under [MPL-2.0](LICENSE). Built on [fm1-base](https://github.com/charlesvestal/fm1-base) and [felucca-bsp](https://github.com/hugelton/felucca-bsp). See [third-party notices](licenses/) for the framework, board support, Barlow, LLVM and JieLi SDK. The SDK binaries are fetched separately; redistribution of packages containing them awaits confirmation.

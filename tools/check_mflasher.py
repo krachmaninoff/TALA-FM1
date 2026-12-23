@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -85,7 +86,7 @@ fn main() {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', nargs='?', type=Path)
-    parser.add_argument('--identity', choices=('FM-1_825200', 'FM-1_8252000100','FM-1_8252010000'))
+    parser.add_argument('--identity')
     parser.add_argument('--self-test', action='store_true', help='parse pinned upstream fixture as data')
     args = parser.parse_args()
     if args.self_test:
@@ -94,6 +95,8 @@ def main():
         args.package, args.identity = FIXTURE, 'self-test'
     elif not args.package or not args.identity:
         parser.error('specify package and --identity')
+    elif not re.fullmatch(r'FM-1_8252(?:00|[0-9]{6})', args.identity):
+        parser.error('expected a TALA firmware identity')
     if not SOURCE.is_file():
         parser.error('missing build/m-flasher checkout; see README.md')
     source = SOURCE.read_bytes().replace(b'\r\n', b'\n')

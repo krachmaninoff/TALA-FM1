@@ -1,4 +1,5 @@
-"""Build the FM-1 release on Windows without opening a device."""
+"""Build and validate an FM-1 release on Windows or Linux."""
+import argparse
 import re
 import hashlib
 import os
@@ -11,8 +12,7 @@ import tempfile
 
 BASE = "290bd39f75600e425d662f7c448562bc080bf5a1"
 BSP = "033f8279df35af942973964fae01872be12759a1"
-PROJECT = Path(__file__).resolve().parents[1]
-ROOT = PROJECT
+ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT/'build'
 TC = BUILD/'pi32tool'
 SDK = BUILD/'tala-sdk'
@@ -62,6 +62,12 @@ def windows_host(env, root):
 
 
 
+def identity(version):
+    if not re.fullmatch(r'(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?)){2}', version):
+        raise SystemExit('Expected X.Y.Z with each number between 0 and 99')
+    return 'FM-1_8252' + ''.join(part.zfill(2) for part in version.split('.'))
+
+
 def stage(dest):
     shutil.copytree(ROOT/'platform/device',dest)
     (dest/'art').mkdir()
@@ -88,6 +94,8 @@ def stage(dest):
     with (dest/'fm1.toml').open('a', encoding='utf8') as f:
         f.write('\no2_cflags = ["-std=c99", "-ffreestanding", "-DTALA_RUNTIME_PITCH", '
                 '"-DTALA_PI32_SINGLE_CORE", "-Itala/private"]\n')
+
+
 def windows_tools(root):
     # Only the temporary export changes. Keep all upstream eligibility checks.
     p = root/'tools/build.py'
@@ -100,43 +108,60 @@ def windows_tools(root):
 
 
 def main():
-    repo = BUILD/'fm1-base'
-    base = repo
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--release', default='1.0.0', metavar='X.Y.Z')
+    version = parser.parse_args().release
+    expected = identity(version)
+    base = BUILD/'fm1-base'
     bsp = base / "bsp"
     check_head(base, BASE)
     link = git(base, "ls-tree", BASE, "--", "bsp").decode().rstrip("\n")
     if link != f"160000 commit {BSP}\tbsp":
         raise SystemExit(f"Unexpected bsp gitlink: {link!r}")
     check_head(bsp, BSP)
-    for tool in ('get_sdk','get_compiler'):
-        subprocess.run([sys.executable,'-I',f'tools/{tool}.py','--check'],cwd=ROOT,check=True)
+    if sys.platform == 'linux':
+        import get_sdk
+        sdk = Path(os.environ['AC79_SDK']).resolve(strict=True)
+        check_head(sdk, get_sdk.COMMIT)
+        for name in get_sdk.PINS:
+            get_sdk.verify(name, (sdk/get_sdk.TOOLS/name).read_bytes())
+    elif os.name == 'nt':
+        sdk = SDK
+        for tool in ('get_sdk','get_compiler'):
+            subprocess.run([sys.executable,'-I',f'tools/{tool}.py','--check'],cwd=ROOT,check=True)
+    else:
+        raise SystemExit('Use Windows or Linux x86-64')
     for script in ('tools/gen_partials.py', 'tools/jawari.py', 'art/pack.py'):
         subprocess.run([sys.executable,script],cwd=ROOT,check=True)
     with tempfile.TemporaryDirectory(prefix='tala-') as tmp:
         root = Path(tmp).resolve()
-        export(repo,BASE,root)
-        export(repo/'bsp',BSP,root/'bsp')
+        export(base,BASE,root)
+        export(bsp,BSP,root/'bsp')
         app = root/'tala'
         stage(app)
         env = {k:v for k,v in os.environ.items() if not k.startswith(('FM1','GIT_','JIELI_','AC79_'))}
         env.update(PYTHONUTF8='1',GIT_CEILING_DIRECTORIES=str(root.parent))
-        windows_host(env,root)
-        cmd = [sys.executable,'tools/build.py','tala','--release','1.0.0']
-        windows_tools(root)
-        shutil.copyfile(TC/'lib/clang/23/lib/pi32v2/libclang_rt.builtins.a',root/'builtins.a')
-        env.update(FM1B_TOOLCHAIN='open',FM1B_OPEN_TC=str(TC/'bin'),FM1B_OPEN_LDFLAGS='builtins.a')
-        cmd += ['--sdk',str(SDK)]
+        if os.name == 'nt':
+            windows_host(env,root)
+            windows_tools(root)
+            shutil.copyfile(TC/'lib/clang/23/lib/pi32v2/libclang_rt.builtins.a',root/'builtins.a')
+            env.update(FM1B_TOOLCHAIN='open',FM1B_OPEN_TC=str(TC/'bin'),FM1B_OPEN_LDFLAGS='builtins.a')
+        else:
+            # Use the hash-pinned JieLi archive rather than the runner's rolling compiler.
+            subprocess.run(['bash','tools/setup_toolchain.sh','--only','jieli'],cwd=root,env=env,check=True)
+            env['JIELI_TOOLCHAIN'] = str(root/'.toolchain/jieli/toolchain')
+        cmd = [sys.executable,'tools/build.py','tala','--release',version,'--sdk',str(sdk)]
         run = subprocess.run(cmd,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                              encoding='utf8',errors='replace')
         print(run.stdout)
         if run.returncode:
             raise SystemExit(run.returncode)
         out = app/'build'
-        (out/'tala-1.0.0.fwsc').rename(out/'tala.fwsc')
+        (out/f'tala-{version}.fwsc').rename(out/'tala.fwsc')
         if 'no 64-bit multiply inlined beside a load' not in run.stdout:
             raise SystemExit('Review Pi32v2 wide multiply/load hazard before using this package')
         subprocess.run([sys.executable,'-B','tools/check_mflasher.py',out/'tala.fwsc',
-                        '--identity','FM-1_8252010000'],cwd=ROOT,check=True)
+                        '--identity',expected],cwd=ROOT,check=True)
         data = (out/'tala.fwsc').read_bytes()
         sha = hashlib.sha256(data).hexdigest()
         dest = BUILD/'candidates'/sha[:16]
@@ -145,6 +170,12 @@ def main():
         if (dest/'tala.fwsc').read_bytes()!=data:
             raise SystemExit('Existing output differs; refusing overwrite')
         print(dest/'tala.fwsc',sha)
+        if sys.platform == 'linux':
+            release = BUILD/'release'
+            release.mkdir(exist_ok=True)
+            if list(release.glob('*.fwsc')):
+                raise SystemExit('Use an empty build/release directory for each release')
+            (release/f'TALA-{version}.fwsc').write_bytes(data)
 
 
 if __name__=='__main__':
