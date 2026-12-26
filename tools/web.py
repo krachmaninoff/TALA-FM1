@@ -71,8 +71,11 @@ def main():
             obj=root/f'{unit}.o'
             run(*cc, '-DTALA_RUNTIME_PITCH', f'-I{app}/private', '-c', str(app/f'core/{unit}.c'), '-o', str(obj),cwd=root)
             objs.append(str(obj))
-        run(*cc, '-mexec-model=reactor', '-rdynamic', '-Wl,-z,stack-size=1048576',
+        run(*cc, '-mexec-model=reactor', '-rdynamic', '-s', '-Wl,-z,stack-size=1048576',
             '-Wl,--initial-memory=33554432', str(root/'web/emu/emu_web.c'), *objs, '-o', str(site/'app.wasm'),cwd=root)
+        wasm = (site/'app.wasm').read_bytes()
+        if b'.debug_' in wasm or str(ROOT).encode() in wasm or ROOT.as_posix().encode() in wasm:
+            raise SystemExit('Refusing to publish a browser build containing debug paths')
         for name in ('worklet.js', 'parts/parts_worklet.js', 'parts/resample_worklet.js', 'parts/midi_worklet.js'):
             dest=site/name
             dest.parent.mkdir(exist_ok=True)

@@ -1,7 +1,7 @@
-"""Build the four-page v1.0.1 reference, using embedded Barlow fonts.
+"""Build the five-page v1.1 reference, using embedded Barlow fonts.
 
 Run from any directory:
-    uv run --no-project --with reportlab --with pymupdf python tools/cheat_sheet.py
+    uv run --no-project --with reportlab --with pymupdf python -B tools/cheat_sheet.py
 
 All paths default to this repository. Fonts come from the pinned fm1-base
 checkout in README.md; alternatively pass --fonts DIR. Screens are native
@@ -77,7 +77,7 @@ class Sheet:
                         initialFontName="Medium", initialFontSize=11.5)
         self.c.setTitle("TĀLA — FM-1 control & playing reference")
         self.c.setAuthor("TĀLA")
-        self.c.setSubject("Released v1.0.1 • Controls, performance, Compose, effects and MIDI input")
+        self.c.setSubject("v1.1 • Controls, performance, Compose, effects, MIDI input, sessions and expression")
         self.c.setCreator("TĀLA cheat_sheet.py / ReportLab")
         self.bounds = []
         self.page = 0
@@ -173,7 +173,7 @@ class Sheet:
         wordmark(mark)
         self.picture(mark.crop((41,34,198,92)), M, 24, 110)
         self.rect(155,19,1,54,PLUM)
-        self.text(172, 23, f'M-VAVE FM-1     /     0{number}   OF   04', 10, GOLD, 'SemiBold')
+        self.text(172, 23, f'M-VAVE FM-1     /     0{number}   OF   05', 10, GOLD, 'SemiBold')
         self.text(171, 53, title, 27, CREAM, 'Bold')
         self.text(172, 73, subtitle, 11.5, CREAM)
         for i in range(7):
@@ -184,9 +184,10 @@ class Sheet:
             self.rect(-side/2,-side/2,side,side,GOLD if i in (0,3,6) else ROSE)
             self.c.restoreState()
         self.rect(M, 806, CW, 0.6, LINE)
-        self.text(M, 823, "v1.0.1  •  SESSION REFERENCE", 9.3, MUTED, "SemiBold")
-        labels = ["01 Controls", "02 Performance", "03 Compose / FX", "04 Library / MIDI"]
-        xx = 225
+        self.text(M, 823, "v1.1  •  PLAYING REFERENCE", 9.3, MUTED, "SemiBold")
+        labels = ["01 Controls", "02 Performance", "03 Compose / FX", "04 Library / MIDI", "05 Sessions / Expression"]
+        xx = W - M - sum(pdfmetrics.stringWidth(label, 'Bold' if i == number else 'Medium', 9.5)
+                         for i, label in enumerate(labels, 1)) - 15 * (len(labels) - 1)
         for i, label in enumerate(labels, 1):
             font = "Bold" if i == number else "Medium"
             self.text(xx, 823, label, 9.5, ROSE if i == number else MUTED, font)
@@ -210,7 +211,7 @@ class Sheet:
 
 
 def controls(s):
-    s.header(1, "Control map", "Turn the knobs. Tap the buttons. Check the active labels on screen.")
+    s.header(1, "Control map", "Hold LFO or SAVE for 0.6 seconds to open an editor. HOME exits.")
     s.rect(M, 108, CW, 25, PLUM)
     s.para(M + 9, 113, CW - 18,
            "<b>SELECT</b> is the mode rotary. <b>SEL</b> is a separate action button. The rotaries have no press action.",
@@ -222,9 +223,9 @@ def controls(s):
         ("PRESET", "Choose one of 13 lead / latched sounds."),
         ("ALGO", "Choose Chromatic or a scale (97 choices)."),
         ("EDIT", "<b>Drone:</b> cycle Pa / Ma / Ni / Sa backing interval, with FX closed. <b>Compose:</b> switch Melody / Drums. <b>Other modes:</b> skip scale groups."),
-        ("HOME", "Return to Riyaz. <b>FX open:</b> close rack first."),
+        ("HOME", "Close editor / FX first, then return to Riyaz."),
         ("OCT − / +", "Shift new panel notes −3 to +3 octaves."),
-        ("LFO", "Toggle display animation on / off."),
+        ("LFO", "<b>Tap:</b> toggle motion. <b>Hold:</b> Expression (p. 5)."),
         ("KEY MODES", "<b>Drone:</b> latch / release. <b>Live split:</b> tabla pads. <b>Compose:</b> notes / chords or beat mutes. <b>Explore running:</b> held-note roll."),
     ], size=11.2, gap=3)
     y = s.section(x2, 145, COL, "Sound & transport")
@@ -250,12 +251,12 @@ def controls(s):
     yy = s.section(M, y, COL, "Action buttons")
     a = s.rows(M, yy, COL, [
         ("SEQ / FILL", "Running: cue / cancel a one-shot fill. Stopped Compose: change lanes. Other stopped modes: arm / cancel fill."),
-        ("SAVE", "Compose undo: last whole gesture. FX must be closed. Does not save to storage."),
+        ("SAVE", "<b>Tap:</b> undo one Compose gesture (FX closed). <b>Hold:</b> Sessions (p. 5)."),
         ("GLO", "Stopped: INT / USB / TRS clock source."),
     ], size=11.1, gap=3)
-    yy = s.section(x2, y, COL, "SEL: context & priority")
+    yy = s.section(x2, y, COL, "SEL: context & priority", "EDITORS CLOSED")
     b = s.para(x2, yy, COL,
-        "<b>1 · LOST warning:</b> acknowledge first, in every view.<br/>"
+        "<b>1 · LOST warning:</b> acknowledge first.<br/>"
         "<b>2 · FX open:</b> bypass / enable current FX page.<br/>"
         "<b>3 · Rack closed:</b> Drone clears all latches; Live toggles split; Compose Melody inserts a rest, or adds one tied count while writing. "
         "Riyaz, Explore and Compose Drums have no SEL action.", 11.1)
@@ -342,8 +343,8 @@ def library(s, voices, patterns, choices):
         "Chromatic keeps the printed notes; K1 tunes the backing. These are pitch constraints, not full raga grammar.", 11.1)
     y += 7
     y = s.para(M, y, CW,
-        "<b>Session limits:</b> five melodic voice slots shared by live, loop and latched notes; backing / tabla are separate. "
-        "One loop + drum-mute map per pattern. Power-off clears the session; SAVE is undo. "
+        "<b>Voices:</b> live, loop and latched notes share five melodic voices. Backing and tabla are separate. "
+        "Each pattern has its own loop and drum mutes. Hold SAVE to open Sessions, then choose a slot and tap SAVE twice to store all 20 patterns (p. 5). "
         "Mode changes release panel / loop notes and latches; backing / clock can continue.", 11.1, MUTED)
     midi(s,y+20)
 
@@ -371,7 +372,7 @@ def compose(s):
     end = s.rows(xx, y+24, CW-145, [
         ("Playback", "PLAY loops the pattern’s phrase using the current PRESET. K2 selects another pattern’s own loop / mutes; while running, the switch waits for the next cycle boundary."),
         ("Drum lane", "Press EDIT, or SEQ when stopped. In the example, keys 1–7 match Rupak’s seven counts. Tap a key to audition and mute or restore that count, including offbeats and fills."),
-        ("SAVE", "Undo the last <b>whole gesture</b>, including chord, ties and bend curve, or the last drum-mute edit. One undo, no redo; changing pattern clears undo availability."),
+        ("Tap SAVE", "Undo the last <b>whole gesture</b>, including chord, ties and bend curve, or the last drum-mute edit. One undo, no redo. Changing pattern clears undo. Hold SAVE for Sessions."),
     ], key_width=65, size=11.4, gap=3)
     y = max(y+134,end)+15
     s.rect(M,y,CW,55,PLUM)
@@ -411,25 +412,66 @@ def midi(s,y):
         ("Programs", "Program Change 0–12 selects the sounds listed above (some controllers use 1–13). CC123 releases that channel; CC120 or MIDI Reset performs global panic."),
         ("Clock", "Stopped: GLO selects INT, USB or TRS. Only the chosen external input supplies 24-PPQN clock and Start / Stop / Continue. K3 cannot set external tempo. External PLAY stops locally; restart from the sender."),
         ("Position", "Start resets to cycle start; Continue resumes. Send Song Position Pointer <b>while stopped</b>, then Continue: one SPP unit = six clock ticks (one sixteenth note); 24 ticks = one pattern count."),
-        ("LOST / POS?", "Clock loss stops sequencing. SEL acknowledges LOST <b>before</b> any other SEL action; it does not restart. Restore clock and send a fresh Start to realign; stopped SPP + Continue also restores position."),
+        ("LOST / POS?", "Clock loss stops sequencing. Exit any editor, then tap SEL to acknowledge LOST. This does not restart playback. Restore clock and send a fresh Start to realign, or use stopped SPP + Continue."),
     ], key_width=66, size=11.2, gap=3)
     y += 3
     y = s.para(M, y, CW,
-        "<b>v1.0.1 scope:</b> MIDI input / clock following only; no MIDI output / thru, Bluetooth or USB audio.", 10.7, MUTED)
-    assert y <= 794, f"Compose page ends at {y:.1f}"
+        "<b>v1.1:</b> MIDI input / clock following only; no MIDI output / thru, Bluetooth or USB audio.", 10.7, MUTED)
+    assert y <= 794, f"Library page ends at {y:.1f}"
+    s.finish_page()
+
+
+def sessions(s):
+    s.header(5, 'Sessions & expression', 'Save a complete set, recall a favorite pair or shape a phrase.')
+    x, w = M + 146, CW - 146
+    y = s.section(M, 110, CW, 'Sessions  /  Hold SAVE for 0.6 s, then release', 'HOME TO CANCEL / EXIT')
+    s.screen('sessions', M + 3, y + 3, 125)
+    end = s.rows(x, y, w, [
+        ('Prepare', 'Stop playback, release all notes and lower MASTER. Loading a session can bring back its drone.'),
+        ('SELECT', 'Choose one of <b>three slots</b>. To name it, move the cursor with <b>K1</b> and change the character with <b>K2</b>.'),
+        ('SAVE ×2', 'Tap once to check the write or overwrite prompt. Tap again within <b>3.5 seconds</b>. Look for <b>SAVED</b>.'),
+        ('SEL ×2', 'Tap twice within <b>3.5 seconds</b> to recall. Here, one more tap loads AIR. Check for <b>LOADED</b>.'),
+    ], key_width=60, gap=4)
+    y = max(y + 131, end) + 10
+    y = s.para(M, y, CW, '<b>Each slot stores</b> notes, velocities, chords, ties, bends and drum mutes for all 20 patterns, plus the instrument, FX, expression, scale, rhythm, favorites and backing settings.')
+    y = s.para(M, y + 5, CW, '<b>Silent startup:</b> the last <b>saved</b> session loads with transport and drones off. Recall it explicitly for the backing. Unsaved edits, held notes and undo history do not survive power-off.', color=TEAL)
+    y = s.table(M, y + 10, [104, 151, CW - 255], [
+        ['EDIT cycles pages', 'SELECT chooses', 'Save the session to keep these changes'],
+        ['Favorites', '4 scale / rhythm pairs', 'Tap SAVE to pin the current pair. Tap SEL to recall.'],
+        ['Factory', 'Practice, Air, Pluck or Bowed', 'Tap SEL twice within 3.5 s to apply a setup. Your compositions and favorites stay intact.'],
+    ], size=11.2, pad=4)
+    y = s.section(M, y + 14, CW, 'Expression  /  Hold LFO for 0.6 s', 'TAP LFO OR HOME TO EXIT')
+    s.screen('expression', M + 3, y + 3, 125)
+    end = s.rows(x, y, w, [
+        ('K1 / K2', '<b>K1:</b> Poly for chords, Legato for connected notes or Slide for glides. <b>K2:</b> Slide only, 0–1,000 ms in 10 ms steps.'),
+        ('SELECT', 'Off, Andolan (slow sway), Gamak (stronger oscillation) or Vibrato. <b>K3 / K4:</b> ornament depth / rate.'),
+        ('ALGO', 'Panel touch: Normal, Soft, Firm or fixed velocity 100. <b>MIDI</b> notes stay polyphonic and keep their incoming velocity.'),
+        ('PRESET', 'Change instrument. <b>ENV + K1:</b> set bend range.'),
+    ], key_width=60, gap=4)
+    y = max(y + 131, end) + 8
+    y = s.para(M, y, CW, '<b>Riyaz / Live:</b> Legato and Slide favor the newest panel note. Try Bansuri at 180 ms in Slide. Overlap two keys, then lift the newer finger to glide back. Release both for a fresh attack.', color=TEAL)
+    y = s.para(M, y + 5, CW, '<b>Compose:</b> audition without writing. Exit for chord entry. Drone latches and Explore rolls still work.', 11.1)
+    y = s.section(M, y + 13, CW, 'Backups  /  Save first', 'FORMATS ARE NOT INTERCHANGEABLE')
+    a = s.para(M, y, COL, '<b>Simulator:</b> slots are local to the browser. Download JSON before clearing site data. Restore replaces all browser slots.', 11.2)
+    b = s.para(M + COL + GAP, y, COL, '<b>Hardware USB backup:</b> the separate FM-1 page backs up saved sessions only. Confirm to restore. Neither format replaces a full flash backup.', 11.2)
+    y = max(a, b) + 10
+    s.rect(M, y, CW, 794 - y, PLUM)
+    s.text(M + 10, y + 16, 'BEFORE UPDATING    /    Switching firmware can destroy projects', 12, GOLD, 'Bold')
+    end = s.para(M + 10, y + 22, CW - 20, 'TĀLA cannot import other firmware’s data. Sessions may overwrite it at 0x97000–0xD2FFF. First boot may erase OTA staging sectors. Make two full flash backups, compare hashes and verify M-Flasher recovery. Use a verified release via normal update. <b>Never select Flash Bootloader.</b> Recover only from a verified backup of the same unit.', 10.8, CREAM)
+    assert end <= 790, end
     s.finish_page()
 
 
 def verify_and_preview(output, review, bounds):
     review.mkdir(parents=True, exist_ok=True)
     with fitz.open(output) as doc:
-        assert len(doc) == 4
+        assert len(doc) == 5
         fonts = {}
         texts = []
         sizes = set()
         for i, page in enumerate(doc):
             assert abs(page.rect.width - W) < 0.01 and abs(page.rect.height - H) < 0.01
-            assert len(page.get_links()) == 4
+            assert [link['page'] for link in page.get_links()] == list(range(5))
             for entry in page.get_fonts(full=True):
                 xref, ext, _, base, *_ = entry
                 assert xref and ext == "ttf", f"Font not embedded: {entry}"
@@ -450,17 +492,19 @@ def verify_and_preview(output, review, bounds):
         voices, patterns, choices = catalog()
         for label in voices + [name for name, _ in patterns] + choices:
             assert label.title() in normalized, f"Missing released catalog entry: {label}"
-        for forbidden in ("flock", "C:\\", "AppData", "krach", "TALA-FM1-Firmware"):
-            assert forbidden.lower() not in (content + json.dumps(doc.metadata)).lower()
+        assert not re.search(r'(?i)[a-z]:\\|/users/|/home/|appdata|file://', content + json.dumps(doc.metadata))
+        for required in ('three slots', '3.5 seconds', 'Silent startup', 'Factory', 'Favorites', 'Legato',
+                         'Hardware USB backup', 'Flash Bootloader'):
+            assert required in ' '.join(texts[4].split()), required
         for required in ("MASTER", "ENV", "FILL", "90 ms", "last two counts", "Song Position Pointer", "±2", "Melakarta", "REC", "no MIDI output"):
             assert required in normalized, f"Missing coverage marker: {required}"
         assert len(fonts) == 3
         (review / "review.json").write_text(json.dumps({
             "pages": len(doc), "page_points": list(A4), "embedded_fonts_bytes": fonts,
             "text_sizes_pt": sorted(sizes), "content_minimum_pt": 10.5,
-            "checks": ["A4 / 4 pages", "four navigation links per page", "embedded TTF fonts",
+            "checks": ["A4 / 5 pages", "five navigation destinations per page", "embedded TTF fonts",
                        "text bounds", "Barlow glyph coverage", "required coverage markers",
-                       "all released sound / pattern / named-scale entries", "no private paths / aliases in text or metadata"],
+                       "all released sound / pattern / named-scale entries", "no local paths in text or metadata"],
             "coverage": {
                 "controls": ["SELECT", "PRESET", "ALGO", "K1", "K2", "K3", "K4", "MASTER",
                              "27 keys", "HOME", "SEL", "EDIT", "LFO", "OCT -/+", "PLAY", "REC",
@@ -469,10 +513,12 @@ def verify_and_preview(output, review, bounds):
                 "pitch_choices": {"chromatic": 1, "named_scales": 24, "melakarta": 72},
                 "details": ["all five modes", "all six FX knob maps", "fill / late cue / cancel",
                             "Compose chords / ties / entry bends / gesture undo / drum mutes",
-                            "MIDI input / expression / sustain / programs / clock / stopped SPP / loss"],
+                            "MIDI input / expression / sustain / programs / clock / stopped SPP / loss",
+                            "Sessions / Favorites / Factory / Expression / backups"],
                 "source_audit": ["src/tala.c", "src/catalog.c", "src/ensemble.c", "src/screen.c",
                                  "src/modulation.h", "src/transport.c", "platform/device/app.c",
-                                 "platform/device/panel.h"],
+                                 "platform/device/panel.h", "platform/device/menu.h", "src/pages.h",
+                                 "src/session.h", "src/expression.h", "README.md"],
             },
             "content_boxes": bounds,
             "limitations": ["Source audit, not hardware validation", "Page PNGs require visual review"],
@@ -484,6 +530,7 @@ def verify_and_preview(output, review, bounds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--review', type=Path, default=ROOT / 'build/guide-review')
     parser.add_argument('--import-screens', type=Path, help='Directory of named native browser captures')
     parser.add_argument("--fonts", type=Path, default=ROOT / "build/fm1-base/assets/fonts")
     parser.add_argument("--screen-source", type=Path, help="Existing real 240x240 Compose screenshot; import pixels without metadata")
@@ -503,7 +550,7 @@ def main():
         docs.mkdir(exist_ok=True)
         fitz.Pixmap(fitz.csRGB, pix).save(docs / "compose.png")
     if args.import_screens:
-        for name in ('fill','live','drone','drums','fx','explore'):
+        for name in ('fill','live','drone','drums','fx','explore','expression','sessions'):
             image=Image.open(args.import_screens / (name+'.png')).convert('RGB')
             assert image.size==(240,240)
             image.save(ROOT/'docs'/(name+'.png'))
@@ -513,8 +560,9 @@ def main():
     performance(s, voices, patterns, choices)
     compose(s)
     library(s, voices, patterns, choices)
+    sessions(s)
     s.c.save()
-    verify_and_preview(output, ROOT / "build/guide-review", s.bounds)
+    verify_and_preview(output, args.review, s.bounds)
 
 
 if __name__ == "__main__":
