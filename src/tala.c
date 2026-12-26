@@ -39,7 +39,7 @@ static struct {
     Step sounding;
     int origin_step, last_sub, fill_next;
     uint8_t arp[27]; /* physical keyboard order, 0 empty, else MIDI+1 */
-    int last_arp;
+    int last_arp,audition;
     Down down[HELD];
     unsigned held;
     unsigned char pedal[PANEL];
@@ -62,6 +62,7 @@ static float hz(int key) { return (float)music_hz(440,100*(key-69)); }
 #endif
 static void config(void)
 {
+    ens_expression(s.v.ornament,s.v.depth,s.v.rate,s.v.articulation==2?s.v.glide:0);
     ens_settings(hz(s.v.sa),s.v.drone,s.v.mix,s.v.mode==T_EXPLORE);
     ens_backing(s.v.latch_level,s.v.bed_level,s.v.loop_speed,s.v.interval);
 }
@@ -136,7 +137,7 @@ void tala_panic(void)
     stop();
     clear_arp();
     s.v.note=-1;
-    s.held=s.v.drone=0;
+    s.held=s.v.drone=s.audition=0;
     memset(s.pedal,0,sizeof s.pedal);
     s.bend=s.pressure=s.meter=0;
     follow_byte(&s.follower,0xff,s.follower.last_us);
@@ -150,7 +151,8 @@ void tala_init(unsigned num,unsigned den)
     memset(&s,0,sizeof s);
     memset(curves,0,sizeof curves);
     s.v=(TalaView){.bpm=120,.motion=1,.sa=48,.mix=76,.note=-1,.title=1,
-                   .seq_note=-1,.bend_range=2,.latch_level=100,.bed_level=100,
+                    .seq_note=-1,.bend_range=2,.latch_level=100,.bed_level=100,
+                    .depth=30,.rate=45,.glide=18,.fav_scale={1,2,4,5},.fav_pattern={1,0,4,3},
                    .loop_speed=100,.audible_voice=-1,.pulse_ms=-1,.param={
                        {22,40,65,0},{0,50,46,0},{50,50,50,50},
                        {0,32,50,65},{0,20,60,35},{0,45,30,50}}};
@@ -366,7 +368,7 @@ static void pull(int down)
 void tala_control(int action,int d)
 {
     TalaView *v=&s.v;
-    if (!d || (unsigned)action>T_UNDO) return;
+    if (!d || (unsigned)action>T_AUDITION) return;
     v->title=0;
     v->focus=action;
     s.focus_frame=s.frames;
@@ -400,6 +402,30 @@ void tala_control(int action,int d)
         }
     }
     switch (action) {
+    case T_AUDITION:
+        if (v->mode==T_COMPOSE) clear_panel();
+        s.audition=d>0;
+        return;
+    case T_ARTICULATION: {
+        int next=step(v->articulation,d,0,2);
+        if (next!=v->articulation && (v->mode==T_RIYAZ || v->mode==T_LIVE || (v->mode==T_COMPOSE && s.audition))) clear_panel();
+        v->articulation=next;
+        break;
+    }
+    case T_ORNAMENT: v->ornament=rotate(v->ornament,d,4); break;
+    case T_RATE: v->rate=step(v->rate,d,0,100); break;
+    case T_DEPTH: v->depth=step(v->depth,d,0,100); break;
+    case T_GLIDE: v->glide=step(v->glide,d,0,100); break;
+    case T_VELOCITY: v->velocity=rotate(v->velocity,d,4); return;
+    case T_PIN:
+        if ((unsigned)d<=4) { v->fav_scale[d-1]=v->scale; v->fav_pattern[d-1]=v->pattern; }
+        return;
+    case T_RECALL:
+        if ((unsigned)d>4) return;
+        v->scale=v->fav_scale[d-1];
+        if (v->running) v->pending=v->fav_pattern[d-1]==v->pattern ? 0 : v->fav_pattern[d-1]+1;
+        else if (v->pattern!=v->fav_pattern[d-1]) choose(v->fav_pattern[d-1]);
+        return;
     case T_PANIC: tala_panic(); return;
     case T_PLAY:
         if (v->external) {
@@ -480,11 +506,26 @@ static void remove_note(unsigned i)
 
 static void note(int ch,int key,int vel)
 {
+    /* Last-note priority on the panel only. Drone latches, arpeggios,
+       entered chords and external MIDI keep their independent gates. */
+    int join=ch==PANEL && s.v.articulation && (s.v.mode==T_LIVE || s.v.mode==T_RIYAZ || (s.v.mode==T_COMPOSE && s.audition));
+    int last=-1,previous=-1;
+    if (join) for (unsigned j=0;j<s.held;j++) if (s.down[j].channel==PANEL) {
+        previous=last; last=(int)j;
+    }
     for (unsigned i=0;i<s.held;i++) {
         Down *n=&s.down[i];
         if (n->channel!=ch || n->key!=key) continue;
         if (!vel && ch!=PANEL && s.pedal[ch]) { n->sustained=1; return; }
+        if (!vel && last==(int)i && previous>=0) {
+            Down p=s.down[previous];
+            int id=PANEL*128+p.key;
+            if (!ens_join(PANEL*128+key,id,s.v.voice,hz(p.pitch),p.velocity/127.f))
+                ens_note(id,s.v.voice,hz(p.pitch),p.velocity/127.f);
+        }
         remove_note(i);
+        if (last==(int)i) last=-1;
+        else if (last>(int)i) --last;
         break;
     }
     if (!vel) return;
@@ -495,12 +536,19 @@ static void note(int ch,int key,int vel)
         if (victim==HELD) victim=0;
         for (unsigned i=0;i<HELD;i++) if (s.down[i].sustained) { victim=i;break; }
         remove_note(victim);
+        if (last==(int)victim) last=-1;
+        else if (last>(int)victim) --last;
     }
     int pitch=ch==PANEL ? tala_scale_note(s.v.scale,s.v.sa,key,s.v.octave) : key;
     s.down[s.held++]=(Down){ch,key,0,pitch,vel};
     s.v.note=pitch;
     s.last_note=s.frames;
     if (ch==PANEL && s.v.mode==T_EXPLORE && s.v.running) return;
+    if (last>=0) {
+        int old=PANEL*128+s.down[last].key;
+        if (ens_join(old,PANEL*128+key,s.v.voice,hz(pitch),vel/127.f)) return;
+        ens_release(old);
+    }
     ens_note(ch*128+key,s.v.voice,hz(pitch),vel/127.f);
 }
 
@@ -517,7 +565,12 @@ void tala_key(int key,int vel)
     if ((unsigned)key>127 || (unsigned)vel>127) return;
     TalaView *v=&s.v;
     int i=key-53;
-    if (vel) v->title=0;
+    if (vel) {
+        v->title=0;
+        if (v->velocity==1) vel=127-((127-vel)*(127-vel)+63)/127;
+        if (v->velocity==2) vel=1+(vel*vel*3/127+vel-1)/4;
+        if (v->velocity==3) vel=100;
+    }
     if (v->mode==T_DRONE_MODE) {
         if (!vel || (unsigned)i>=27) return;
         if (v->latch_mask & (1<<i)) {
@@ -537,6 +590,7 @@ void tala_key(int key,int vel)
         else note(PANEL,key,0); /* key was already held before enabling split */
         return;
     }
+    if (v->mode==T_COMPOSE && s.audition) { note(PANEL,key,vel); return; }
     if (v->mode==T_COMPOSE && v->lane) {
         if (vel && (unsigned)i<(unsigned)v->count) {
             const TalaScore *score=&tala_scores[v->pattern];
@@ -715,7 +769,7 @@ void tala_midi(int port,int status,int a,int b,uint32_t us)
     case 0xe0: s.bend=(a+128*b-8192)/4096.f; capture_bend(); break;
     default: return;
     }
-    ens_expression(s.bend,s.pressure);
+    ens_midi_expression(s.bend,s.pressure);
 }
 
 static int32_t q23(float x)
@@ -791,4 +845,15 @@ void tala_view(TalaView *v)
         v->audible_voice=-1;
         v->audible_drums=v->audible_bed=0;
     }
+}
+
+#include "session.h"
+
+int tala_can_save(void) { return !s.held && !s.v.running && !s.v.writing; }
+
+void tala_resume_silent(void)
+{
+    s.v.drone=0;
+    s.v.title=1;
+    config();
 }

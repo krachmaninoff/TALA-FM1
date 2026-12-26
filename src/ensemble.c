@@ -79,6 +79,20 @@ typedef struct {
     Loop loop;
 } Band;
 static Band b;
+typedef struct {
+    int total, left, segment;
+    float start, end, octaves, delta, next, velocity;
+} Slide;
+static struct {
+    Slide slide[KEYS];
+    int mode, duration, remaining;
+    uint32_t phase, speed;
+    float depth, offset, delta, next;
+} expression
+#ifdef TALA_PI32_SINGLE_CORE
+    __attribute__((section(".pool")))
+#endif
+;
 static float drum_loss[5][MODES];
 static float wave[TABLE+1], rate, inverse, scale, slow, fast, choke, flash, body, air, wall, click;
 
@@ -303,6 +317,7 @@ void ens_silence(void)
     plucked = 0;
     bellows = 0;
     memset(&b,0,sizeof b);
+    memset(&expression,0,sizeof expression);
     mod_reset(rate);
     memset(&fx.echo,0,sizeof fx.echo);
     fx.now=(Controls){0};
@@ -390,7 +405,7 @@ void ens_backing(int latch_level,int bed_level,int speed,int interval)
     } else l->ramp=1;
 }
 
-void ens_expression(float bend, float pressure)
+void ens_midi_expression(float bend, float pressure)
 {
     b.smoothing=1;
     b.ratio = exp2f(limit(bend,-24,24)/12.f);
@@ -414,6 +429,8 @@ void ens_phrase_bend(int cents)
 {
     b.phrase_target=cents ? pitch_offset(limit(cents,-200,900)*(.69314718056f/1200)) : 0;
 }
+
+#include "expression.h"
 
 /* Continue the displaced sample briefly rather than jumping to zero on theft. */
 static void mix(float *lr, float x, float pan)
@@ -441,6 +458,10 @@ void ens_latch(int id)
         if (v->id==id && v->active && v->held) k=v;
     }
     if (!k || k->latched || count>=4) return;
+    Slide *s=expression.slide+(k-b.key);
+    if (s->left) k->hz=s->end;
+    if (s->velocity) k->velocity=s->velocity;
+    *s=(Slide){0};
     k->latched=1;
     if (design[k->type].decay)
         k->repeat=k->age<(unsigned)b.loop.period ? b.loop.period-(int)k->age : 1;
@@ -477,6 +498,7 @@ void ens_note(int id, int voice, float hz, float velocity)
     for (int i=0;i<KEYS;i++) if (b.key[i].priority<k->priority) b.key[i].priority++;
     const Patch *p=patches+voice;
     if (k->active) mix(b.residue,k->last,k->pan);
+    expression.slide[k-b.key]=(Slide){0};
     *k = (Key){.active=1,.held=1,.id=id,.type=voice,.hz=limit(hz,8,13000),
         .velocity=limit(velocity,0,1),.attack=p->attack,.release=p->release,
         .flash=1,.body=1,.chirp=1,.edge=1,.pan=.14f*noise(),.core=p->core,.bright=p->edge};
@@ -1157,6 +1179,7 @@ void ens_tick(float *left, float *right)
     float breath=sine(b.breath), send=0;
     float lr[]={b.residue[0],b.residue[1]};
     backing(lr,breath);
+    if (expression.depth || expression.remaining || expression.offset) ornament_tick();
     int plain=b.pitch==1 && !b.morph && !b.pressure;
     for (int i=0;i<KEYS;i++) {
         Key *k=b.key+i;
@@ -1164,8 +1187,13 @@ void ens_tick(float *left, float *right)
         if (k->repeat && !--k->repeat) repick(k,lr);
         /* Only low-band sitars have a cached nonzero step. */
         int bent=b.phrase && (unsigned)(k->id-33*128)<3;
-        float sample=plain && !bent && k->step && !k->flash ? sustain(k,&send) :
-            play(k,breath,bent ? b.pitch*(1+b.phrase) : b.pitch,&send);
+        Slide *s=expression.slide+i;
+        if (s->left || s->velocity) slide_tick(k,s);
+        float pitch=bent ? b.pitch*(1+b.phrase) : b.pitch;
+        if (expression.offset && !k->latched && k->id<33*128)
+            pitch*=1+expression.offset*touch[k->type].range;
+        float sample=plain && !bent && pitch==1 && k->step && !k->flash ? sustain(k,&send) :
+            play(k,breath,pitch,&send);
         mix(lr,sample,k->pan);
     }
     if (send) b.ringing=(uint32_t)(rate*5);

@@ -15,7 +15,7 @@
 #endif
 #endif
 
-static TalaRuntime tala_rt;
+static TalaRuntime tala_rt PLAT_POOL;
 static TalaDisplay tala_display;
 static uint16_t tala_pixels[240 * 240] PLAT_POOL;
 static TalaPanel tala_panel;
@@ -43,6 +43,8 @@ static uint32_t tala_now(TalaClock *clock)
 }
 #endif
 
+#include "menu.h"
+
 void app_init(void)
 {
     tala_panel = (TalaPanel){0};
@@ -58,6 +60,8 @@ void app_init(void)
     tala_input_clock = tala_audio_clock;
     runtime_init(&tala_rt, 24000000, 544, 0, 0);
 #endif
+    tala_backup_busy=0;
+    tala_boot_session();
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -82,6 +86,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 
 void app_panic(void)
 {
+    tala_close_menu();
     /* Foreground only. On one core no render can be in flight here.
        Clear both DMA halves even if no more interrupts will arrive. Keep
        the longer voice/room reset outside the IRQ-masked interval. */
@@ -109,23 +114,38 @@ void app_input_only(void)
     };
     static const int buttons[][2] = {
         {B_PLAY, T_PLAY}, {B_HOME, T_HOME}, {B_SEL, T_ACK}, {B_GLO, T_SOURCE},
-        {B_FX, T_FX}, {B_ARP, T_DRONE}, {B_SEQ, T_FILL},
-        {B_LFO, T_MOTION}, {B_EDIT, T_SCALE_BANK}, {B_SAVE, T_UNDO}
+        {B_FX, T_FX}, {B_ARP, T_DRONE}, {B_SEQ, T_FILL}, {B_EDIT, T_SCALE_BANK}
     };
     Ingress *q = &tala_rt.input;
     uint32_t held = plat_buttons(), down = held & ~tala_buttons;
     int mute = (held & (1u << B_REC)) != 0;
     if (down & (1u << B_REC)) app_panic();
     uint32_t frame = ingress_frame(q);
+    int menu=tala_menu.page;
+    if (!mute) tala_menu_input(held,down,frame);
+    if (!mute && (menu==1)!=(tala_menu.page==1))
+        ingress_control(q,frame,T_AUDITION,tala_menu.page==1?1:-1);
     if (!mute) {
         if (((held^tala_buttons)&(1u<<B_ENV)) ||
             ((held&(1u<<B_ENV)) && (tala_buttons&(1u<<B_REC))))
             ingress_control(q,frame,T_BEND,(held&(1u<<B_ENV)) ? 1 : -1);
-        if (down & (1u<<B_OCTDN)) ingress_control(q,frame,T_OCTAVE,-1);
-        if (down & (1u<<B_OCTUP)) ingress_control(q,frame,T_OCTAVE,1);
+        if (menu<2 && (down & (1u<<B_OCTDN))) ingress_control(q,frame,T_OCTAVE,-1);
+        if (menu<2 && (down & (1u<<B_OCTUP))) ingress_control(q,frame,T_OCTAVE,1);
     }
-    panel_poll(&tala_panel, q, frame, mute);
-    if (!mute) {
+    /* A menu may span a release. Drain releases but never write a new
+       Compose step behind it. Consume keys still down when exiting. */
+    int block=menu>=2 || tala_menu.page>=2;
+    panel_poll(&tala_panel,q,frame,mute || block);
+    if (block && !mute) {
+        uint32_t up=tala_forwarded & ~tala_panel.held;
+        for (int k=0;up && k<NKEYS;k++) if (up&(1u<<k)) {
+            ingress_key(q,frame,53+k,0);
+            up &= ~(1u<<k);
+        }
+        tala_forwarded &= tala_panel.held;
+    } else tala_forwarded=mute ? 0 : tala_panel.held;
+    if (!mute && menu<2 && menu==tala_menu.page) {
+        if (menu==1) down &= (1u<<B_PLAY)|(1u<<B_ARP)|(1u<<B_SEQ);
         for (unsigned i = 0; i < sizeof buttons / sizeof buttons[0]; ++i)
             if (down & (1u << buttons[i][0]))
                 ingress_control(q, frame, buttons[i][1], 1);
@@ -134,6 +154,18 @@ void app_input_only(void)
     for (int i = 0; i < NE; ++i) {
         int delta = plat_enc(i);
         if (!mute && delta) {
+            if (block) {
+                if (!tala_pending && tala_menu.page>=2) tala_menu_turn(i,delta);
+                continue;
+            }
+            if (tala_menu.page==1 && !(i==EN_K1 && (held&(1u<<B_ENV)))) {
+                static const int expr[NE] = {
+                    [EN_SELECT]=T_ORNAMENT,[EN_PRESET]=T_VOICE,[EN_ALGO]=T_VELOCITY,
+                    [EN_K1]=T_ARTICULATION,[EN_K2]=T_GLIDE,[EN_K3]=T_DEPTH,[EN_K4]=T_RATE
+                };
+                ingress_control(q,frame,expr[i],delta);
+                continue;
+            }
             /* A MIDI reset can reset the engine while ENV is still down. */
             if (i==EN_K1 && (held&(1u<<B_ENV))) ingress_control(q,frame,T_BEND,1);
             ingress_control(q, frame, enc[i], delta);
@@ -217,7 +249,8 @@ static void tala_present(void)
         v->focus_ms>32 && v->strike_ms>32) return;
     state=current; beat=v->beat; note=v->note; focus=v->focus; last=now;
 #endif
-    tala_draw(tala_pixels,v);
+    if (tala_menu.page) tala_menu_draw(tala_pixels,v,&tala_menu);
+    else tala_draw(tala_pixels,v);
     tala_display_present(&tala_display, tala_pixels, tala_rect, 0);
 }
 
@@ -247,6 +280,7 @@ void app_say(const char *a, const char *b)
 void app_frame(void)
 {
     app_input_only();
+    tala_menu_commit();
     if (tala_message && plat_ms() - tala_message_ms < 1500u) return;
     tala_message = 0;
     tala_present();

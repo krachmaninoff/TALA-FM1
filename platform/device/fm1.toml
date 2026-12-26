@@ -15,6 +15,7 @@ ble = false
 wifi = false
 cpu2 = false
 companion = false
+backup = true
 usb_audio_in = false
 usb_audio_out = false
 midi_stamp = true

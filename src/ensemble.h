@@ -12,7 +12,13 @@ void ens_damp_drums(void);
 void ens_latch(int id);
 void ens_note(int id, int voice, float hz, float velocity);
 void ens_release(int id);
-void ens_expression(float bend_semitones, float pressure);
+/* Live keys only. 0 none, 1 andolan, 2 gamak, 3 vibrato. Controls 0..100.
+   Glide is sampled at join: 0 immediate, otherwise 10 ms per unit. */
+void ens_expression(int ornament,int depth,int rate,int glide);
+/* Transfer a held, unlatched key of the same patch. On failure (0) the
+   caller may attack normally. On success (1) release only new_id. */
+int ens_join(int old_id,int new_id,int voice,float hz,float velocity);
+void ens_midi_expression(float bend_semitones, float pressure);
 void ens_meend(float semitones); /* 0..7, independent of MIDI; zero releases */
 void ens_phrase_bend(int cents); /* -200..900 over live pitch, IDs 4224..4226 only */
 /* Effects controls, all 0..100. Default 22,40,65,0. */

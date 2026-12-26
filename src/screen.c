@@ -451,7 +451,11 @@ static void guide(Pixel *p, const TalaView *v, Theme t, int count, int pad) {
         }
         break;
     case T_LIVE:
-        if (!v->split) break;
+        if (!v->split) {
+            text(p,10,138,"HOLD LFO:EXPR",t.label,1);
+            text(p,108,138,"HOLD SAVE:SESSIONS",t.label,1);
+            break;
+        }
         for (int i = 1; i <= 7; ++i) {
             int x = 8+32*(i-1);
             box(p,x,137,31,10,pad == i ? t.gold : t.panel);
@@ -522,6 +526,10 @@ static void score(Pixel *p, const TalaView *v, Theme t, const TalaScore *cycle) 
     } else if (v->fx || v->mode != T_COMPOSE || v->lane) {
         text(p,11,89,"BOL",t.label,1);
         text(p,10,104,live && (unsigned)v->bol <= T_TA ? bols[v->bol] : "--",t.gold,2);
+        if (!v->fx && v->mode == T_RIYAZ && !v->running) {
+            text(p,10,125,"HOLD LFO",t.label,1);
+            text(p,10,137,"HOLD SAVE",t.label,1);
+        }
         if (pad) {
             text(p,10,125,"PAD",t.label,1);
             text(p,40,125,bols[pad],t.gold,1);
@@ -824,3 +832,5 @@ void tala_draw(uint16_t *pixels, const TalaView *v) {
     else knobs(pixels, v, t, cycle);
     controls(pixels, v, t);
 }
+
+#include "pages.h"

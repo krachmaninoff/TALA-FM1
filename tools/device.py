@@ -137,7 +137,7 @@ def linux_toolchain(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--release', default='1.0.1', metavar='X.Y.Z')
+    parser.add_argument('--release', default='1.1.0', metavar='X.Y.Z')
     version = parser.parse_args().release
     expected = identity(version)
     base = BUILD/'fm1-base'

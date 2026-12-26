@@ -22,6 +22,9 @@ jobs:
           refs/heads/main) args=() ;;
           *) exit 1 ;;
         esac
+        if [[ ${args[1]:-} =~ ^[0-9]+\.[0-9]+$ ]]; then
+          args[1]="${args[1]}.0"
+        fi
         python3 -m pip install 'Pillow==13.0.0'
         git clone --no-checkout https://github.com/charlesvestal/fm1-base.git build/fm1-base
         git -C build/fm1-base checkout --detach 290bd39f75600e425d662f7c448562bc080bf5a1
@@ -38,5 +41,11 @@ jobs:
         set -e
         cc -std=c99 -fsanitize=undefined -fno-sanitize-recover=all -Ibuild -Ibuild/fm1-base/lib -Ibuild/fm1-base/include tests/panel.c -o build/panel
         build/panel
+        cc -std=c11 -Ibuild/fm1-base/include tests/bank.c -o build/bank
+        build/bank
+        cc -std=c11 -O2 -Isrc tests/expression.c -lm -o build/expression
+        build/expression
+        cc -std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all -Isrc tests/session.c src/catalog.c src/ensemble.c src/transport.c -lm -o build/session
+        build/session
         python3 tools/check_mflasher.py --self-test
       packages: build/release/TALA-*.fwsc

@@ -2,6 +2,8 @@
 #define TALA_PRIVATE_STRING_H
 #include <stddef.h>
 void *memset(void *, int, size_t);
+void *memcpy(void *,const void *,size_t);
+int memcmp(const void *,const void *,size_t);
 
 /* screen.c: internal labels and copies of note names or "--" only. */
 static inline size_t rt_width_chars(const char *s)
