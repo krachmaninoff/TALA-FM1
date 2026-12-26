@@ -1,5 +1,7 @@
 # TĀLA for M-VAVE FM-1
 
+[![Play on SloppyLoops](https://sloppyloops.io/badge/tala.svg)](https://sloppyloops.io/hub/m-vave/fm-1/tala)
+
 <img align="right" src="art/title.png" width="240" alt="TĀLA title screen with sitar and tabla beneath a crescent moon">
 
 **[Cheat sheet (PDF)](TALA-Cheat-Sheet.pdf) · [Installation](#installation) · [Controls](#controls) · [Build from source](#build-on-windows-x64)**

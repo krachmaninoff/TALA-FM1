@@ -1,0 +1,25 @@
+/* Browser-only observations; no change to the device firmware. */
+__attribute__((used, visibility("default"))) int web_value(unsigned field)
+{
+    const TalaView *v=&runtime_read(&tala_rt)->view;
+    switch (field) {
+    case 0: return v->mode;
+    case 1: return v->fx;
+    case 2: return v->fx_page;
+    case 3: return v->running;
+    case 4: return v->fill;
+    case 5: return v->drone;
+    case 6: return v->voice;
+    case 7: return v->scale;
+    case 8: return v->bpm;
+    case 9: return v->bend;
+    case 10: return v->external;
+    case 11: return v->split;
+    case 12: return v->latch_count;
+    case 13: return v->beat;
+    case 14: return v->count;
+    case 15: return v->lane;
+    case 16: return v->lost;
+    default: return -1;
+    }
+}
