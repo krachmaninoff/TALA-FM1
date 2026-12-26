@@ -1,4 +1,31 @@
+import { simulatorSaves, maxFileSize } from './saves.js';
+
 const $ = (s) => document.querySelector(s);
+const saves=simulatorSaves(message=>$('#storage-error').textContent=message);
+const fileStatus=$('#file-status'), backupFile=$('#backup-file');
+$('#download').addEventListener('click',()=>{
+  try{
+    const link=document.createElement('a');
+    link.download='tala-simulator.json';
+    link.href=URL.createObjectURL(new Blob([saves.backup()],{type:'application/json'}));
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    link.click();
+    fileStatus.textContent='Backup requested. Check your downloads.';
+  }catch(e){fileStatus.textContent=e.message;}
+});
+$('#restore').addEventListener('click',()=>backupFile.click());
+backupFile.addEventListener('change',async()=>{
+  const file=backupFile.files[0];
+  backupFile.value='';
+  if(!file)return;
+  try{
+    if(file.size>maxFileSize)throw Error('Backup file is too large.');
+    const ok=saves.restore(await file.text(),count=>confirm(
+      `Replace ALL simulator saves on this site with ${count} saved objects from this file? Empty slots will be cleared. The page will reload and unsaved edits will be lost.`));
+    fileStatus.textContent=ok?'Restored. Reloading…':'Restore cancelled.';
+    if(ok)location.reload();
+  }catch(e){fileStatus.textContent=`Restore failed: ${e.message}`;}
+});
 const svg = $('#panel');
 const NS = 'http://www.w3.org/2000/svg';
 const noteNames = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -145,8 +172,8 @@ function button(x,y,w,h,label,bit,help) {
 }
 button(73,285,79,31,'OCT −',12,'Octave down');button(178,285,79,31,'OCT +',13,'Octave up');
 const labels=['FX','SEL','ENV','LFO','EDIT','GLO','HOME','SAVE','ARP','SEQ','PLAY','REC'];
-const helps=['Effects rack','Context action','Hold to bend','Toggle screen motion','Scale group, interval or Compose lane','Clock source while stopped',
-  'Return home or leave effects','Undo the last Compose gesture','Backing drone','Fill, or lane while Compose is stopped','Play or stop','Panic'];
+const helps=['Effects rack','Context action','Hold to bend','Motion; hold for Expression','Scale group, interval or Compose lane','Clock source while stopped',
+  'Return home or leave effects','Undo; hold for Sessions','Backing drone','Fill, or lane while Compose is stopped','Play or stop','Panic'];
 for(let i=0;i<12;i++)button(608+(i%6)*64,181+Math.floor(i/6)*68,51,43,labels[i],i,helps[i]);
 const shortcuts=['KeyA','KeyG','ShiftLeft','KeyL','KeyK','KeyP','Home','Backspace','BracketLeft','BracketRight','Space','Escape','Minus','Equal'];
 const caps=['A','G','Shift','L','K','P','Home','Backspace','[',']','Space','Esc','−','='];
@@ -160,22 +187,52 @@ function mapRows(id,rows) {
     list.append(term,desc);
   }
 }
+const overlays=['','Expression','Sessions','Favorites','Factory'];
 function updateMap(s){
-  const [mode,fx,page,running,fill,,,,,bend,clock,split,,,,lane,lost]=s;
-  const names=fx?[['Level','Decay','Tone','Type'],['Level','Time','Feedback','Type'],['Low','Mid','High','Frequency'],['Mix','Rate','Depth','Width'],['Mix','Rate','Depth','Feedback'],['Depth','Rate','Shape','Width']][page]:mode===1?['Sa','Latched keys','Backing','Pluck rate']:['Sa','Rhythm',clock?'External tempo':'Tempo','Drum level'];
+  const [mode,fx,page,running,fill,,,,,bend,clock,split,,,,lane,lost,overlay,slot,art,orn,depth,rate,glide,velocity]=s;
+  let names=fx?[['Level','Decay','Tone','Type'],['Level','Time','Feedback','Type'],['Low','Mid','High','Frequency'],['Mix','Rate','Depth','Width'],['Mix','Rate','Depth','Feedback'],['Depth','Rate','Shape','Width']][page]:mode===1?['Sa','Latched keys','Backing','Pluck rate']:['Sa','Rhythm',clock?'External tempo':'Tempo','Drum level'];
   if(bend)names[0]='Bend range';
-  $('#context').textContent=names.map((n,i)=>`K${i+1} ${n}`).join('   ·   ');
+  let select=fx?'Effect page':'Playing mode',preset='Instrument',algo='Pitch collection',values=[];
+  if(overlay===1){
+    names=['Articulation','Glide','Depth','Rate'];
+    values=[['Poly','Legato','Slide'][art],art===2?`${glide*10} ms`:'Slide only',depth,rate];
+    if(bend){names[0]='Bend range';values[0]=`${bend/100} st`;}
+    select='Ornament · '+['None','Andolan','Gamak','Vibrato'][orn];
+    preset='Voice';algo='Velocity · '+['Normal','Soft','Firm','Fixed'][velocity];
+  }else if(overlay>=2){
+    names=overlay===2?['Name position','Letter','—','—']:['—','—','—','—'];
+    select=['Slot','Pair','Patch'][overlay-2]+' '+(slot+1);
+    preset=algo='—';
+  }
+  const context=names.map((n,i)=>n==='—'?'':`K${i+1} ${n}`).filter(Boolean);
+  if(overlay>=2)context.unshift('SELECT '+select);
+  $('#context').textContent=context.join('   ·   ');
   names.forEach((name,i)=>{knobHints[i].textContent=name;});
-  $('#map-mode').textContent=modes[mode]+(mode===3?(lane?' / Drums':' / Melody'):'')+(fx?' / '+fxNames[page]:'');
-  mapRows('#knobs',[['MASTER','Output level'],['SELECT',fx?'Effect page':'Playing mode'],['PRESET','Instrument'],['ALGO','Pitch collection'],...names.map((n,i)=>['K'+(i+1),n])]);
+  $('#map-mode').textContent=overlays[overlay] || modes[mode]+(mode===3?(lane?' / Drums':' / Melody'):'')+(fx?' / '+fxNames[page]:'');
+  mapRows('#knobs',[['MASTER','Output level'],['SELECT',select],['PRESET',preset],['ALGO',algo],...names.map((n,i)=>['K'+(i+1),values.length?`${n} · ${values[i]}`:n])]);
   const sel=lost?'Acknowledge clock loss':fx?'Toggle bypass':['No action','Clear latches',split?'Restore full keys':'Split tabla pads',lane?'No action':'Rest / tie held note','No action'][mode];
-  const actions=[fx?'Close rack':'Open rack',sel,'Hold to bend · K1 range','Screen motion',mode===3?'Switch lanes':mode===1&&!fx?'Backing interval':'Next scale group',running?'Stop to change clock':'Clock source',fx?'Close rack':'Return to Riyaz',mode===3&&!fx?'Undo last edit':'Undo in Compose','Cycle backing',mode===3&&!running?'Switch lanes':fill?'Cancel fill':'Cue one-shot fill',clock?'Stop external playback':'Play / stop','Panic','Octave down','Octave up'];
+  const actions=[fx?'Close rack':'Open rack',sel,'Hold to bend · K1 range','Motion · hold Expression',
+    mode===3?'Switch lanes':mode===1&&!fx?'Backing interval':'Next scale group',running?'Stop to change clock':'Clock source',
+    fx?'Close rack':'Return to Riyaz','Undo · hold Sessions','Cycle backing',
+    mode===3&&!running?'Switch lanes':fill?'Cancel fill':'Cue one-shot fill',clock?'Stop external playback':'Play / stop','Panic','Octave down','Octave up'];
+  if(overlay)actions[6]='Exit '+overlays[overlay];
+  if(overlay===1){
+    for (const i of [0,1,4,5])actions[i]='—';
+    actions[3]='Exit Expression';actions[7]='Hold for Sessions';
+  }
+  if(overlay>=2){
+    for (const i of [0,2,3,5,8,9,10,12,13])actions[i]='—';
+    if(running)actions[10]='Stop';
+    actions[4]='Next: '+overlays[overlay===4?2:overlay+1];
+    actions[1]=['Twice: recall slot','Recall pair','Twice: load patch'][overlay-2];
+    actions[7]=['Twice: save slot','Pin scale / rhythm','—'][overlay-2];
+  }
   const rows=actions.map((action,i)=>[labels[i]||['OCT −','OCT +'][i-12],action,caps[i]]);
   mapRows('#actions',[0,1,4,5,6,7,3].map(i=>rows[i]));
   mapRows('#performance',[10,9,8,2,12,13,11].map(i=>rows[i]));
 }
 const knobHints=Array.from({length:4},(_,i)=>text(642+i*106,158,'',svg,'panel-label assignment'));
-updateMap(Array(17).fill(0));
+updateMap(Array(25).fill(0));
 rect(52,373,956,209,14,'tray');
 const whites=[0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26];
 const blacks=[1,3,5,8,10,13,15,17,20,22,25];
@@ -205,9 +262,9 @@ function framebuffer(fb) {
 function state(s) {
   const previous=currentState;
   currentState=s;
-  if ([0,1,2,3,4,9,10,11,15,16].every(i=>s[i]===previous[i]))return;
+  if ([0,1,2,3,4,9,10,11,15,16,17,18,19,20,21,22,23,24].every(i=>s[i]===previous[i]))return;
   const details=s[1]?`${fxNames[s[2]]} / SELECT page · SEL bypass`:`${modes[s[0]]} / ${s[4]?'FILL ARMED':s[3]?'PLAYING':'STOPPED'}`;
-  $('#engine-status').lastChild.textContent=details.toUpperCase();
+  $('#engine-status').lastChild.textContent=(overlays[s[17]] || details).toUpperCase();
   updateMap(s);
 }
 function status(s){$('#status').textContent=s;}
@@ -254,6 +311,7 @@ async function start() {
       node.port.onmessage=({data:m})=>{
         if(m.type==='ready'){clearTimeout(timer);ready=true;document.body.classList.add('ready');resolve();}
         if(m.type==='frame'){
+          if(m.store)saves.frame(m.store);
           if(m.fb)framebuffer(m.fb);
           keyElements.forEach((e,i)=>e.classList.toggle('lit',!!(m.keys&(1<<i))));
           buttonElements.forEach((e,i)=>e.classList.toggle('lit',!!(m.buttons&(1<<i))));
@@ -261,9 +319,9 @@ async function start() {
         if(m.type==='app'&&m.part==='tala'&&m.state)state(m.state);
       };
     });
-    node.connect(ctx.destination);node.port.postMessage({type:'load',wasm,master,store:{}},[wasm]);
+    node.connect(ctx.destination);node.port.postMessage({type:'load',wasm,master,store:saves.load()},[wasm]);
     await boot;audioLabel();status('');
-    state([0,0,0,0,0,0,0,0,120,0,0,0,0,0,7,0,0]);
+    state(Array(25).fill(0));
     for (const m of pending.splice(0)) post(m);
     if(ctx.state==='suspended')bootDisplay();
   }catch(e){status(`Could not start: ${e.message}`);node?.disconnect();await ctx?.close();ctx=null;node=null;ready=false;$('#start').textContent='Retry';}
@@ -292,11 +350,12 @@ document.addEventListener('keydown',e=>{
   const bit=shortcuts.indexOf(e.code==='ShiftRight'?'ShiftLeft':e.code);
   if(bit<0 || (bit===11 && $('#large-screen').open))return;
   e.preventDefault();if(e.repeat)return;
-  if(bit===11)panic();else if(bit===2)buttonOn(bit,e.code);else tap(bit);
+  if(bit===11)panic();else if([2,3,7].includes(bit))buttonOn(bit,e.code);else tap(bit);
 });
 document.addEventListener('keyup',e=>{
   if(keyMap.has(e.code))noteOff(keyMap.get(e.code),'k'+e.code);
-  if(e.code==='ShiftLeft'||e.code==='ShiftRight')buttonOff(2,e.code);
+  const bit=shortcuts.indexOf(e.code==='ShiftRight'?'ShiftLeft':e.code);
+  if([2,3,7].includes(bit))buttonOff(bit,e.code);
 });
 $('#screen-zoom').addEventListener('click',()=>$('#large-screen').showModal());
 $('#close-screen').addEventListener('click',()=>$('#large-screen').close());

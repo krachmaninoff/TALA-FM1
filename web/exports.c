@@ -20,6 +20,14 @@ __attribute__((used, visibility("default"))) int web_value(unsigned field)
     case 14: return v->count;
     case 15: return v->lane;
     case 16: return v->lost;
+    case 17: return tala_menu.page;
+    case 18: return tala_menu.slot;
+    case 19: return v->articulation;
+    case 20: return v->ornament;
+    case 21: return v->depth;
+    case 22: return v->rate;
+    case 23: return v->glide;
+    case 24: return v->velocity;
     default: return -1;
     }
 }

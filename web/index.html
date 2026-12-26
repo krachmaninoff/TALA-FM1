@@ -16,9 +16,9 @@
     <button id="start" class="primary">Enable sound</button>
   </header>
   <main>
-    <p id="status" role="status"></p>
+    <div id="notices"><p id="status" role="status"></p><p id="storage-error" role="alert"></p></div>
     <section class="instrument" aria-label="Interactive M-VAVE FM-1">
-      <div class="instrument-top"><span>TĀLA 1.0.1</span><span id="engine-status"><i></i> LOADING</span></div>
+      <div class="instrument-top"><span>TĀLA 1.1 · SESSIONS + EXPRESSION</span><span id="engine-status"><i></i> LOADING</span></div>
       <div class="device" id="device">
         <svg id="panel" viewBox="0 0 1060 640" aria-label="FM-1 line drawing with playable keys and controls"></svg>
         <div class="lcd"><button id="screen-zoom" aria-label="Enlarge the live instrument screen"><canvas id="screen" width="240" height="240" aria-label="Live TĀLA instrument display"></canvas></button><span class="model">M-VAVE FM-1</span></div>
@@ -34,10 +34,17 @@
     <div id="midi-settings" hidden><label>MIDI input <select id="midi-input"><option value="">None</option></select></label><span id="midi-status" role="status"></span></div>
     <section id="map" aria-label="Control key map">
       <h2>Live key map <span id="map-mode"></span></h2>
-      <p>Turn SELECT or tap FX to change the map.</p>
+      <p>Hold L for Expression or Backspace for Sessions (600 ms).</p>
       <div class="groups"><div><h3>Knobs</h3><dl id="knobs"></dl></div><div><h3>Panel buttons</h3><dl id="actions"></dl></div><div><h3>Performance</h3><dl id="performance"></dl></div></div>
     </section>
-    <p class="session-note">A source-built simulator of the released instrument — the same C sound engine and 240 × 240 display. Your session lives in this tab. Changing tabs silences the instrument; nothing is sent to an FM-1.</p>
+    <section class="toolbar saves" aria-label="Simulator saves">
+      <span class="small-label">SIMULATOR SAVES</span>
+      <button id="download">Download backup</button><button id="restore">Restore from file</button>
+      <input hidden type="file" id="backup-file" accept=".json,application/json">
+      <a href="./backup/">Hardware USB backup ↗</a>
+      <span role="status" id="file-status"></span>
+    </section>
+    <p class="session-note">Source-built simulator · The same C sound engine and 240 × 240 display. Saves are local to this site and browser. Download a backup before clearing site data. Changing tabs silences the instrument; nothing is sent to an FM-1.</p>
   </main>
   <footer><span>TĀLA <span class="muted">/</span> MADE FOR THE M-VAVE FM-1</span><div><a href="https://github.com/krachmaninoff/TALA-FM1">Source</a><a href="LICENSE">MPL-2.0</a><a href="fm1-base-NOTICE.txt">fm1-base</a><a href="Barlow-OFL.txt">Typeface</a></div></footer>
   <dialog id="large-screen"><button id="close-screen" aria-label="Close enlarged screen">Close <kbd>esc</kbd></button><canvas width="240" height="240" aria-label="Enlarged live TĀLA display"></canvas><p>The instrument keeps playing. Use your keyboard or MIDI.</p></dialog>

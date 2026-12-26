@@ -56,9 +56,15 @@ def main():
         assert text.count(old) == 1
         builder.write_text(text.replace(old, 'return 0'), encoding='utf8')
         env = dict(os.environ, PYTHONUTF8='1')
-        run(sys.executable, 'tools/build.py', 'tala', '--web', '--release', '1.0.1', cwd=root, env=env)
+        run(sys.executable, 'tools/build.py', 'tala', '--web', '--release', '1.1.0', cwd=root, env=env)
+        sys.path.insert(0,str(root/'tools'))
+        from make_site import tool_pages
+        backup=site/'backup'
+        backup.mkdir(exist_ok=True)
+        (backup/'index.html').write_bytes(tool_pages(app)['backup/index.html'].encode('utf8'))
+        shutil.copytree(root/'web/fonts',site/'fonts',dirs_exist_ok=True)
         inc = [f'-I{root/d}' for d in ('host','device','include','lib','tala','tala/build/gen')]
-        cc = [sys.executable, '-m', 'ziglang', 'cc', '-target', 'wasm32-wasi', '-O2', '-ffp-contract=off',
+        cc = [sys.executable, '-m', 'ziglang', 'cc', '-target', 'wasm32-wasi', '-O2', '-g0', '-ffp-contract=off',
               '-std=gnu99', '-w', '-DPLAT_HOST', '-DPLAT_WEB', '-D__EMSCRIPTEN__', *inc]
         objs=[]
         for unit in device.UNITS:
@@ -94,7 +100,7 @@ def assets(site, base):
     for source in (ROOT/'LICENSE', ROOT/'licenses/Barlow-OFL.txt', ROOT/'licenses/fm1-base-NOTICE.txt'):
         shutil.copyfile(source,site/source.name)
     digest = hashlib.sha256()
-    for name in ('style.css','app.js','app_worklet.js','worklet.js','app.wasm'):
+    for name in ('style.css','app.js','saves.js','app_worklet.js','worklet.js','app.wasm'):
         digest.update((site/name).read_bytes())
     page = site/'index.html'
     page.write_text(page.read_text(encoding='utf8').replace('__BUILD__',digest.hexdigest()[:12]),encoding='utf8')
