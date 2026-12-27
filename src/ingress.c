@@ -45,9 +45,9 @@ static bool push(Ingress *q,IngressCommand c,bool critical)
 
 bool ingress_control(Ingress *q,uint32_t frame,int control,int delta)
 {
-    if ((unsigned)control>T_AUDITION || !delta) { ++q->tx.invalid; return false; }
+    if ((unsigned)control>T_INTERVAL || !delta) { ++q->tx.invalid; return false; }
     return push(q,(IngressCommand){frame,0,delta,CONTROL,(uint8_t)control,0,0},
-                control==T_PLAY || control==T_PANIC || control==T_AUDITION || (control==T_BEND && delta<0));
+                control==T_PLAY || control==T_RECORD || control==T_PANIC || control==T_AUDITION || (control==T_BEND && delta<0));
 }
 
 bool ingress_key(Ingress *q,uint32_t frame,int note,int velocity)

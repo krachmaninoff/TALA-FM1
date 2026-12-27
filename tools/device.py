@@ -70,7 +70,10 @@ def identity(version):
     return 'FM-1_8252' + ''.join(part.zfill(2) for part in version.split('.'))
 
 
-def stage(dest):
+VERSION = '1.2.0'
+
+
+def stage(dest, version=VERSION):
     shutil.copytree(ROOT/'platform/device',dest)
     (dest/'art').mkdir()
     shutil.copyfile(ROOT/'art/title.png',dest/'art/title.png')
@@ -88,6 +91,10 @@ def stage(dest):
         shutil.copyfile(ROOT/'src'/f'{name}.c',core/f'{name}.c')
     for header in (ROOT/'src').glob('*.h'):
         shutil.copyfile(header,core/header.name)
+    identity(version)
+    visible = 'v' + (version.rsplit('.',1)[0] if version.endswith('.0') else version)
+    header = core/'tala.h'
+    header.write_bytes(f'#define TALA_VERSION "{visible}"\n'.encode('ascii') + header.read_bytes())
 
     private = dest/'private'
     shutil.copytree(ROOT/'platform/runtime',private)
@@ -137,7 +144,7 @@ def linux_toolchain(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--release', default='1.1.0', metavar='X.Y.Z')
+    parser.add_argument('--release', default=VERSION, metavar='X.Y.Z')
     version = parser.parse_args().release
     expected = identity(version)
     base = BUILD/'fm1-base'
@@ -167,7 +174,7 @@ def main():
         export(bsp,BSP,root/'bsp')
         prepare_fastmath(root)
         app = root/'tala'
-        stage(app)
+        stage(app,version)
         env = {k:v for k,v in os.environ.items() if not k.startswith(('FM1','GIT_','JIELI_','AC79_'))}
         env.update(PYTHONUTF8='1',GIT_CEILING_DIRECTORIES=str(root.parent))
         if os.name == 'nt':

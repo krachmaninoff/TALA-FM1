@@ -1,12 +1,16 @@
 /* Internal to tala.c. Foreground only, exclusive engine and stable buffer.
-   V1: TALA, u16 version, u16 size, space-padded name, globals, zero fill
+   TALA, u16 version, u16 size, space-padded name, globals, zero fill
    to 128, 20 patterns, zero fill, CRC-32/ISO-HDLC over all preceding bytes.
-   All multibyte values little endian. No pointers or native struct layout. */
-enum { SESSION_LINES=128, SESSION_STRIDE=11+16*(2*CHORD+24*2),
-       SESSION_END=SESSION_LINES+T_PATTERNS*SESSION_STRIDE,
-       SESSION_CRC=T_SESSION_SIZE-4 };
-_Static_assert(SESSION_END<=SESSION_CRC && CHORD==3 && FX_PAGES==6 &&
-               T_NAME_LEN==12 && T_PATTERNS==20, "review session layout");
+   V1 (read only): 11-byte line header + 16 fixed steps with signed LE16 bends.
+   V2 (LSB first): same header + 16-bit curve presence mask; six bytes per
+   occupied step and 24 biased 11-bit samples per nonzero curve, even erased
+   ones. Then 20 takes, each with three byte fields, 36 bits per event and
+   20 per bend point. No inter-take padding. Unused capacity is shared. */
+enum { SESSION_LINES=128, SESSION_CRC=T_SESSION_SIZE-4 };
+_Static_assert(CHORD==3 && FX_PAGES==6 && T_NAME_LEN==12 && T_PATTERNS==20 &&
+               T_VOICES==13 && T_LIVE_MAX==96 && T_CURVE_MAX==96 &&
+               SESSION_LINES+T_PATTERNS*(16+16*(6+33)+39*7)<=SESSION_CRC,
+               "review session layout and minimum take capacity");
 
 static uint32_t session_crc(const uint8_t *p)
 {
@@ -32,26 +36,30 @@ static int session_char(int c)
     return (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-' ? c : ' ';
 }
 
-/* One field list for writing, checking and applying. Octave is biased by 3.
+static void session_defaults(TalaView *v)
+{
+    static const uint8_t backing[3][4]={{100,100,50,50},{100,50,50,50},{50,50,50,50}};
+    memcpy(v->backing,backing,sizeof backing);
+    v->tuning=0; v->grid=3; v->leadin=2;
+}
+
+/* One field list for measuring, writing, checking and applying.
    Do not persist open overlays, transport position or held controls. */
 static int session_globals(uint8_t *out,const uint8_t *in,int apply)
 {
     TalaView *v=&s.v;
     int i=8+T_NAME_LEN;
-    if (out) session_put(out+i,v->bpm);
-    else {
-        int bpm=session_get(in+i);
-        if (bpm<20 || bpm>300) return 0;
-        if (apply) v->bpm=bpm;
-    }
+    int bpm=in ? session_get(in+i) : v->bpm;
+    if (bpm<20 || bpm>300) return 0;
+    if (apply) v->bpm=bpm;
+    if (out) session_put(out+i,bpm);
     i+=2;
 #define FIELD(member,lo,hi) do { \
-    if (out) out[i]=(uint8_t)(v->member+((lo)<0 ? -(lo) : 0)); \
-    else { \
-        int value=in[i]+((lo)<0 ? (lo) : 0); \
-        if (value<(lo) || value>(hi)) return 0; \
-        if (apply) v->member=value; \
-    } \
+    int bias=(lo)<0 ? -(lo) : 0; \
+    int value=in ? in[i]-bias : v->member; \
+    if (value<(lo) || value>(hi)) return 0; \
+    if (apply) v->member=value; \
+    if (out) out[i]=(uint8_t)(value+bias); \
     i++; \
 } while (0)
     FIELD(sa,36,59); FIELD(mix,0,100); FIELD(pattern,0,T_PATTERNS-1);
@@ -68,50 +76,65 @@ static int session_globals(uint8_t *out,const uint8_t *in,int apply)
     FIELD(fx_page,0,FX_PAGES-1); FIELD(bypass,0,(1<<FX_PAGES)-1);
     for (int j=0;j<FX_PAGES;j++) for (int k=0;k<4;k++)
         FIELD(param[j][k],0,(j<=FX_DELAY && k==3) ? 2 : 100);
+    if (in && in[4]==1) {
+        if (apply) session_defaults(v);
+    } else {
+        for (int j=0;j<3;j++) for (int k=0;k<4;k++) {
+            int speed=j==1 && k==0;
+            FIELD(backing[j][k],speed ? 50 : 0,speed ? 200 : 100);
+        }
+        FIELD(tuning,-100,100); FIELD(grid,0,4); FIELD(leadin,0,2);
+    }
 #undef FIELD
     if (in) while (i<SESSION_LINES) if (in[i++]) return 0;
     return 1;
 }
 
-void tala_pack(uint8_t *dst,const char *name)
+/* No input: preflight the exact same fields as the writer. No output:
+   measure or decode. Only apply a previously checked, stable record. */
+typedef struct {
+    const uint8_t *in;
+    uint8_t *out;
+    int bit,failed;
+} SessionBits;
+
+static int session_bits(SessionBits *b,int width,unsigned value)
 {
-    memset(dst,0,T_SESSION_SIZE);
-    memcpy(dst,"TALA",4);
-    session_put(dst+4,1);
-    session_put(dst+6,T_SESSION_SIZE);
-    for (int i=0;i<T_NAME_LEN;i++)
-        dst[8+i]=(uint8_t)session_char(name && *name ? *name++ : ' ');
-    session_globals(dst,NULL,0);
-    uint8_t *p=dst+SESSION_LINES;
-    for (int n=0;n<T_PATTERNS;n++) {
-        const Line *l=&s.lines[n];
-        *p++=(uint8_t)l->cursor;
-        session_put(p,s.masks[n]); session_put(p+2,l->occupied);
-        session_put(p+4,l->ties); session_put(p+6,l->chords); session_put(p+8,l->bent);
-        p+=10;
-        for (int i=0;i<16;i++) {
-            for (int j=0;j<CHORD;j++) {
-                *p++=l->notes[i].pitch[j];
-                *p++=l->notes[i].velocity[j];
-            }
-            for (int j=0;j<24;j++,p+=2) session_put(p,curves[n].cents[i][j]);
-        }
+    if (b->bit+width>8*SESSION_CRC || (!b->in && value>>width)) {
+        b->failed=1;
+        return 0;
     }
-    uint32_t crc=session_crc(dst);
-    session_put(dst+SESSION_CRC,crc);
-    session_put(dst+SESSION_CRC+2,crc>>16);
+    int pos=b->bit/8, shift=b->bit%8;
+    b->bit+=width;
+    if (b->in) {
+        value=0;
+        for (int i=0;i<width+shift;i+=8) value|=(unsigned)b->in[pos++]<<i;
+        return (value>>shift)&((1u<<width)-1);
+    }
+    if (b->out) for (int i=0;i<width+shift;i+=8)
+        b->out[pos++]|=(uint8_t)((value<<shift)>>i);
+    return value;
 }
 
-static int session_lines(const uint8_t *p,int apply)
+static int session_lines(SessionBits *b,int legacy,int apply)
 {
     for (int n=0;n<T_PATTERNS;n++) {
+        Line *l=&s.lines[n];
         int count=tala_scores[n].grid.counts, valid=(1<<count)-1;
-        int cursor=*p++, muted=session_get(p), occupied=session_get(p+2);
-        int ties=session_get(p+4), chords=session_get(p+6), bent=session_get(p+8);
-        p+=10;
+        int cursor=session_bits(b,8,l->cursor);
+        int muted=session_bits(b,16,s.masks[n]);
+        int occupied=session_bits(b,16,l->occupied);
+        int ties=session_bits(b,16,l->ties);
+        int chords=session_bits(b,16,l->chords);
+        int bent=session_bits(b,16,l->bent);
+        int present=0;
+        if (!legacy) {
+            if (!b->in) for (int i=0;i<16;i++) for (int j=0;j<24;j++)
+                if (curves[n].cents[i][j]) { present|=1<<i; break; }
+            present=session_bits(b,16,present);
+        }
         if (cursor>=count || ((muted|occupied|ties|chords|bent)&~valid) ||
             (ties&occupied) || ties==valid) return 0;
-        Line *l=&s.lines[n];
         if (apply) {
             s.masks[n]=muted;
             l->cursor=cursor; l->occupied=occupied; l->ties=ties;
@@ -121,7 +144,9 @@ static int session_lines(const uint8_t *p,int apply)
             int bit=1<<i, voices=0, moved=0;
             if ((ties&bit) && !((occupied|ties)&(i ? bit>>1 : 1<<(count-1)))) return 0;
             for (int j=0;j<CHORD;j++) {
-                int pitch=*p++, vel=*p++;
+                int width=legacy || (occupied&bit) ? 8 : 0;
+                int pitch=session_bits(b,width,l->notes[i].pitch[j]);
+                int vel=session_bits(b,width,l->notes[i].velocity[j]);
                 if (pitch>127 || vel>127 || (vel ? voices!=j : pitch!=0)) return 0;
                 voices+=vel!=0;
                 if (apply) {
@@ -130,30 +155,97 @@ static int session_lines(const uint8_t *p,int apply)
                 }
             }
             if (!!(occupied&bit)!=(voices>0) || !!(chords&bit)!=(voices>1)) return 0;
-            for (int j=0;j<24;j++,p+=2) {
-                int cents=session_get(p);
-                if (cents>=32768) cents-=65536;
+            for (int j=0;j<24;j++) {
+                int cents=0;
+                if (legacy) {
+                    cents=session_bits(b,16,0);
+                    if (cents>=32768) cents-=65536;
+                } else if (present&bit) cents=session_bits(b,11,curves[n].cents[i][j]+200)-200;
                 if (cents < -200 || cents>900) return 0;
                 moved|=cents!=0;
                 if (apply) curves[n].cents[i][j]=(int16_t)cents;
             }
             /* Erasing a note clears the flag, not its old curve samples. */
+            if (!legacy && !!(present&bit)!=moved) return 0;
             if (!!(bent&bit)!=(moved && ((occupied|ties)&bit))) return 0;
+        }
+    }
+    return !b->failed;
+}
+
+static int session_takes(SessionBits *b,int apply)
+{
+    for (int n=0;n<T_PATTERNS;n++) {
+        TalaTake *t=&takes[n];
+        int period=24*tala_scores[n].grid.counts;
+        int events=session_bits(b,8,t->n);
+        int bends=session_bits(b,8,t->bends);
+        int voice=session_bits(b,8,t->voice);
+        if (events>T_LIVE_MAX || bends>T_CURVE_MAX || voice>T_VOICES || b->failed) return 0;
+        if (apply) { t->n=events; t->bends=bends; t->voice=voice; }
+        for (int i=0;i<events;i++) {
+            TalaEvent *e=&t->events[i];
+            int at=session_bits(b,9,e->at);
+            int len=session_bits(b,9,e->len);
+            int pitch=session_bits(b,7,e->pitch);
+            int vel=session_bits(b,7,e->vel);
+            int patch=session_bits(b,4,e->voice);
+            if (at>=period || !len || len>period || !vel || patch>=T_VOICES || b->failed) return 0;
+            if (apply) *e=(TalaEvent){at,len,pitch,vel,patch};
+        }
+        int last=-1;
+        for (int i=0;i<bends;i++) {
+            TalaBend *p=&t->curve[i];
+            int at=session_bits(b,9,p->at);
+            int cents=session_bits(b,11,p->cents+200)-200;
+            if (at<=last || at>=period || cents>900 || b->failed) return 0;
+            if (apply) *p=(TalaBend){at,cents};
+            last=at;
         }
     }
     return 1;
 }
 
+static int session_body(uint8_t *out,const uint8_t *in,int apply)
+{
+    SessionBits b={in,out,8*SESSION_LINES,0};
+    int legacy=in && in[4]==1;
+    if (!session_globals(out,in,apply) || !session_lines(&b,legacy,apply)) return 0;
+    if (apply) memset(takes,0,sizeof takes);
+    if (!legacy && !session_takes(&b,apply)) return 0;
+    if (in) {
+        if ((b.bit%8) && (in[b.bit/8]>>(b.bit%8))) return 0;
+        for (int i=(b.bit+7)/8;i<SESSION_CRC;i++) if (in[i]) return 0;
+    }
+    return 1;
+}
+
+/* Void ABI: rejection leaves dst untouched. Callers must invalidate reused
+   scratch before packing, then require tala_check before committing. */
+void tala_pack(uint8_t *dst,const char *name)
+{
+    if (!dst || !session_body(NULL,NULL,0)) return;
+    memset(dst,0,T_SESSION_SIZE);
+    memcpy(dst,"TALA",4);
+    session_put(dst+4,2);
+    session_put(dst+6,T_SESSION_SIZE);
+    for (int i=0;i<T_NAME_LEN;i++)
+        dst[8+i]=(uint8_t)session_char(name && *name ? *name++ : ' ');
+    session_body(dst,NULL,0);
+    uint32_t crc=session_crc(dst);
+    session_put(dst+SESSION_CRC,crc);
+    session_put(dst+SESSION_CRC+2,crc>>16);
+}
+
 int tala_check(const uint8_t *src,char *name)
 {
-    if (!src || memcmp(src,"TALA",4) || session_get(src+4)!=1 ||
+    if (!src || memcmp(src,"TALA",4) || (session_get(src+4)!=1 && session_get(src+4)!=2) ||
         session_get(src+6)!=T_SESSION_SIZE) return 0;
     uint32_t crc=session_crc(src);
     if (session_get(src+SESSION_CRC)!=(int)(crc&65535) ||
         session_get(src+SESSION_CRC+2)!=(int)(crc>>16)) return 0;
     for (int i=0;i<T_NAME_LEN;i++) if (session_char(src[8+i])!=src[8+i]) return 0;
-    if (!session_globals(NULL,src,0) || !session_lines(src+SESSION_LINES,0)) return 0;
-    for (int i=SESSION_END;i<SESSION_CRC;i++) if (src[i]) return 0;
+    if (!session_body(NULL,src,0)) return 0;
     if (name) {
         memcpy(name,src+8,T_NAME_LEN);
         int i=T_NAME_LEN;
@@ -168,6 +260,7 @@ static void session_refresh(void)
     s.follower=(Follower){0};
     s.v.fx=s.v.focus=0;
     choose(s.v.pattern);
+    s.v.loop_voice=takes[s.v.pattern].voice;
     ens_rack(s.v.param,s.v.bypass);
     config();
 }
@@ -176,8 +269,7 @@ int tala_unpack(const uint8_t *src)
 {
     if (!tala_check(src,NULL)) return 0;
     tala_panic();
-    session_globals(NULL,src,1);
-    session_lines(src+SESSION_LINES,1);
+    session_body(NULL,src,1);
     session_refresh();
     return 1;
 }
@@ -197,6 +289,7 @@ void tala_factory(int index)
     if ((unsigned)index>=sizeof patch/sizeof *patch) return;
     tala_panic();
     TalaView *v=&s.v;
+    session_defaults(v);
     v->mode=T_LIVE;
     v->lane=v->split=v->octave=v->fx_page=v->bypass=v->interval=0;
     v->velocity=0; v->sa=48; v->bend_range=2;

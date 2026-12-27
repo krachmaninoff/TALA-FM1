@@ -4,10 +4,17 @@
 /* Mono-compatible stereo floating point, summing headroom included. */
 void ens_init(float rate);
 void ens_silence(void);
+/* Frequencies in settings, note and join are nominal. Apply after init/reset
+   and on edits. Reference -100..100 cents. Rows (0..100 unless noted):
+   string/reed levels & pans; pluck % (50..200), jawari, decay, humanize;
+   bellows speed/depth, beating, brightness. Defaults 100 100 50 50 /
+   100 50 50 50 / 50 50 50 50 at zero cents. */
+void ens_drone(uint8_t controls[3][4],int cents);
 void ens_settings(float sa_hz, int drones, int drum_mix_percent, int experimental);
+void ens_click(int accent); /* dry count-in, independent of drum mix */
 void ens_hit(int bol, float strength);
 void ens_pad(int bol, float strength);
-void ens_backing(int latch_level,int bed_level,int speed,int interval);
+void ens_backing(int latch_level,int bed_level,int speed,int interval); /* latch speed; Pa/Ma/Ni/Sa */
 void ens_damp_drums(void);
 void ens_latch(int id);
 void ens_note(int id, int voice, float hz, float velocity);
@@ -21,6 +28,7 @@ int ens_join(int old_id,int new_id,int voice,float hz,float velocity);
 void ens_midi_expression(float bend_semitones, float pressure);
 void ens_meend(float semitones); /* 0..7, independent of MIDI; zero releases */
 void ens_phrase_bend(int cents); /* -200..900 over live pitch, IDs 4224..4226 only */
+void ens_take_bend(int id,int cents); /* -200..900 instead of live pitch, IDs 4227..4231 */
 /* Effects controls, all 0..100. Default 22,40,65,0. */
 void ens_fx(int reverb,int decay,int tone,int echo);
 /* p is the full TalaView.param, bypass is one bit per page. */

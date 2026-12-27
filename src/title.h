@@ -140,6 +140,24 @@ static void title_beat(Pixel *p, int x, int y, int age, int small) {
     if (age<160) box(p,x-4,y-1,9,3,0xff33);
 }
 
+static void title_version(Pixel *p) {
+    /* Three columns, one blank column of advance. Keep the release string
+       separate from the logo so the animated sky shows through the type. */
+    static const uint8_t rows[][5] = {
+        {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
+        {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7},
+        {0,5,5,5,2},{0,0,0,0,2}
+    };
+    const char *s = TALA_VERSION;
+    for (int x=165; *s && x<=237; ++s,x+=4) {
+        int i = *s=='v' ? 10 : *s=='.' ? 11 : *s-'0';
+        if ((unsigned)i >= 12) continue;
+        for (int y=0; y<5; ++y)
+            for (int j=0; j<3; ++j)
+                if (rows[i][y] & (4>>j)) p[(96+y)*240+x+j]=0xffff;
+    }
+}
+
 static void tala_title(Pixel *p, int ms) {
     if (ms<0) ms=0;
     if (ms>4599) ms=4599;
@@ -148,6 +166,7 @@ static void tala_title(Pixel *p, int ms) {
     title_lamp(p,26,ms/80);
     title_lamp(p,213,ms/80+5);
     title_night(p,ms);
+    if (ms>=3*210+480) title_version(p);
     title_pluck(p,ms);
     title_beat(p,146,145,ms%960,0);
     title_beat(p,186,133,(ms+480)%960,1);

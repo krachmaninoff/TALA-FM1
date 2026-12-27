@@ -47,5 +47,11 @@ jobs:
         build/expression
         cc -std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all -Isrc tests/session.c src/catalog.c src/ensemble.c src/transport.c -lm -o build/session
         build/session
+        for suite in gestures drone recorder; do
+          sources=()
+          if [[ $suite == recorder ]]; then sources=(src/catalog.c src/ensemble.c src/transport.c); fi
+          cc -std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all -Isrc "tests/$suite.c" "${sources[@]}" -lm -o "build/$suite"
+          "build/$suite"
+        done
         python3 tools/check_mflasher.py --self-test
       packages: build/release/TALA-*.fwsc

@@ -85,6 +85,7 @@ typedef struct {
 } Slide;
 static struct {
     Slide slide[KEYS];
+    float take[KEYS], target[KEYS]; /* sounding key, including release; logical slot */
     int mode, duration, remaining;
     uint32_t phase, speed;
     float depth, offset, delta, next;
@@ -267,10 +268,18 @@ void ens_rack(int p[FX_PAGES][4],unsigned bypass)
     mod_config(p,bypass);
 }
 
-static void tune(float sa)
+/* Ratio offset retains precision near rest. Same expm1 on both builds,
+   |x| <= .520 for the full recorded range. */
+static float pitch_offset(float x)
+{
+    return x*(1+x*(.5f+x*(1.f/6+x*(1.f/24+x*(1.f/120+x*(1.f/720+x/5040))))));
+}
+
+static void tune(float sa,float reference)
 {
     static const float ratios[] = {1,1.5f,2,3,4};
     b.tuning = sa;
+    sa*=reference;
     for (int i=0;i<5;i++) {
         float w = 6.28318531f*sa*ratios[i]/rate;
         float radius = decay(.38f);
@@ -279,6 +288,8 @@ static void tune(float sa)
     }
 }
 
+#include "drone.h"
+
 static int plucked, pluck_age=-1;
 static float bellows;
 
@@ -286,8 +297,9 @@ void ens_visual(TalaView *v)
 {
     v->pluck_string = plucked;
     v->pluck_ms = pluck_age < 0 ? -1 : (int)(1000.f * pluck_age / rate);
-    v->bellows = (int)(100.f * bellows * b.loop.bed);
-    v->audible_bed=(b.stops*b.loop.bed>.001f) | ((b.strings*b.loop.bed>.001f)<<1);
+    v->bellows = (int)limit(100.f * bellows * b.loop.bed,0,100);
+    v->audible_bed=(b.stops*b.loop.bed*dr.now[REEDS]>.001f) |
+                   ((b.strings*b.loop.bed*dr.now[STRINGS]>.001f)<<1);
     if (!(v->audible_bed&2)) v->pluck_ms=-1;
     v->audible_drums=0;
     if (b.drum) for (int i=0;i<2;i++) for (int j=0;j<2;j++) for (int p=0;p<2;p++) {
@@ -335,7 +347,7 @@ void ens_silence(void)
     b.bend = b.ratio = 1;
     b.pitch=1;
     b.sa = 144;
-    tune(b.sa);
+    drone_reset();
 }
 
 void ens_init(float hz)
@@ -373,7 +385,7 @@ void ens_settings(float sa, int drones, int percent, int experimental)
     sa = limit(sa,60,280);
     float drum=limit(percent,0,100)*.01f;
     if (b.tuning!=sa || b.drum!=drum || b.explore!=(experimental!=0)) b.smoothing=1;
-    if (sa != b.tuning) tune(sa);
+    if (sa != b.tuning) tune(sa,dr.goal);
     if (!b.stops && !b.strings) b.sa = sa;
     if (!(b.drones & 2) && (drones & 2)) b.wait = 0;
     b.drones = drones & 3;
@@ -392,7 +404,6 @@ void ens_backing(int latch_level,int bed_level,int speed,int interval)
         float factor=l->speed/s;
         l->speed=s;
         l->period=(int)(1.2f*rate/s);
-        b.wait=(int)limit(b.wait*factor+.5f,0,.54f*rate/s);
         for (int i=0;i<KEYS;i++) if (b.key[i].repeat)
             b.key[i].repeat=(int)limit(b.key[i].repeat*factor+.5f,1,l->period);
     }
@@ -412,13 +423,6 @@ void ens_midi_expression(float bend, float pressure)
     b.force = limit(pressure,0,1);
 }
 
-/* Ratio offset retains precision near rest. Same expm1 on both builds,
-   |x| <= .520 for the full recorded range. */
-static float pitch_offset(float x)
-{
-    return x*(1+x*(.5f+x*(1.f/6+x*(1.f/24+x*(1.f/120+x*(1.f/720+x/5040))))));
-}
-
 void ens_meend(float semitones)
 {
     b.smoothing=1;
@@ -428,6 +432,14 @@ void ens_meend(float semitones)
 void ens_phrase_bend(int cents)
 {
     b.phrase_target=cents ? pitch_offset(limit(cents,-200,900)*(.69314718056f/1200)) : 0;
+}
+
+enum { TAKE_ID=33*128+3 };
+
+void ens_take_bend(int id,int cents)
+{
+    unsigned slot=(unsigned)id-TAKE_ID;
+    if (slot<KEYS) expression.target[slot]=pitch_offset(limit(cents,-200,900)*(.69314718056f/1200));
 }
 
 #include "expression.h"
@@ -443,6 +455,7 @@ void ens_release(int id)
 {
     for (int i=0;i<KEYS;i++) if (b.key[i].id==id) {
         Key *k=b.key+i;
+        if (k->held && (unsigned)id-TAKE_ID<KEYS) expression.target[id-TAKE_ID]=0;
         if (k->latched) k->env*=b.loop.latch;
         k->held=k->latched=k->repeat=0;
     }
@@ -493,12 +506,19 @@ void ens_note(int id, int voice, float hz, float velocity)
            steal one another, but must never mute a recorded chord. */
         if (!v->latched && v->id<33*128 && (!k || k==root || (v!=root && v->priority>k->priority))) k=v;
     }
-    if (!k) return; /* No caller may evict a latched reed. */
+    /* A finger takes priority over a full backing take. Keep tied step
+       chords and latched notes protected. */
+    if (!k && id<33*128) for (int i=0;i<KEYS;i++) {
+        Key *v=b.key+i;
+        if (v->id>=TAKE_ID && !v->latched && (!k || v->priority>k->priority)) k=v;
+    }
+    if (!k) return;
     /* Move chosen slot to rank zero, preserving a bounded total order. */
     for (int i=0;i<KEYS;i++) if (b.key[i].priority<k->priority) b.key[i].priority++;
     const Patch *p=patches+voice;
     if (k->active) mix(b.residue,k->last,k->pan);
     expression.slide[k-b.key]=(Slide){0};
+    expression.take[k-b.key]=0;
     *k = (Key){.active=1,.held=1,.id=id,.type=voice,.hz=limit(hz,8,13000),
         .velocity=limit(velocity,0,1),.attack=p->attack,.release=p->release,
         .flash=1,.body=1,.chirp=1,.edge=1,.pan=.14f*noise(),.core=p->core,.bright=p->edge};
@@ -574,7 +594,7 @@ static float drum(Head *h, int bass,uint32_t *seed)
     float x=0;
     float damp=choke*choke;
     for (int j=0;j<MODES;j++) {
-        h->phase[j]+=(int)(h->step[j]*(j<3?bend:1));
+        h->phase[j]+=(int)(h->step[j]*(j<3?bend:1)*dr.reference);
         x+=h->amp[j]*sine(h->phase[j]);
         h->amp[j]*=h->damp?damp:h->loss[j];
         if (h->amp[j]<1.e-15f) h->amp[j]=0;
@@ -633,61 +653,68 @@ static Read course_read(uint32_t p, const Course *c)
 static float bridge(uint32_t p, const Course *c, float edge, float pick, float color)
 {
     Read r=course_read(p,c);
-    return lookup(wt_course,r)+(.22f+edge*(1.35f-pick))*(1+.45f*color)*lookup(wt_thread,r);
+    return lookup(wt_course,r)+(.22f+edge*(1.35f-pick))*(1+.45f*color)*dr.buzz*lookup(wt_thread,r);
 }
 
 static void drones(float *lr, float breath)
 {
     if (pluck_age >= 0 && pluck_age < 192000) pluck_age+=2;
     bellows = 0;
-    static const float ratios[]={1,1.5009f,1.999f,.75f,1,1.0014f,.5f};
+    static const float ratios[]={1,1.5f,2,.75f,1,1.0014f,.5f};
     static const float gaps[]={.81f,.66f,.73f,1.04f};
+    if (dr.moving && !(b.tick&15)) drone_slew();
     b.stops+=slow*(2-slow)*((b.drones&1)-b.stops);
     b.strings+=slow*(2-slow)*(((b.drones>>1)&1)-b.strings);
     if (b.stops<1.e-6f) b.stops=0;
     if (b.strings<1.e-6f) b.strings=0;
     if (!b.stops && !b.strings) return;
-    /* Recompute every backing sample during tuning glides, never on a
-       steady tonic. Even the highest reed stays below .38 cycles/sample. */
-    if (b.course_sa!=b.sa) {
-        b.course_sa=b.sa;
+    /* Refresh bands and increments together at control rate, keeping phase. */
+    float sa=b.sa*dr.reference;
+    if (!b.course_sa || (!(b.tick&15) && b.course_sa!=sa)) {
+        b.course_sa=sa;
         for (int i=0;i<7;i++) {
             float ratio=i==3 ? b.loop.interval : ratios[i];
-            if (i==1 && b.loop.interval!=.75f) ratio=2.0012f*b.loop.interval;
-            float f=b.sa*ratio;
+            if (i==1) ratio=b.loop.interval*(2+.0024f*dr.detune);
+            if (i==2) ratio=2-.002f*dr.detune;
+            float f=sa*ratio;
             Read r=locate(0,2*f);
             b.course[i]=(Course){(int)(2*scale*f),r.row,r.fade};
         }
     }
     if (b.stops) {
-        float pressure=.76f+.105f*breath+.13f*b.pressure;
-        bellows = pressure*b.stops;
+        if (dr.breath_offset) breath=sine(b.breath+dr.breath_offset);
+        dr.breath_offset+=dr.breath_delta;
+        float pressure=.76f+dr.depth*breath+.13f*b.pressure;
+        float stops=b.stops*dr.now[REEDS];
+        bellows = pressure*stops;
+        float tilt=(.2f+.8f*pressure)*dr.bright;
         for (int i=0;i<3;i++) {
             const Course *c=b.course+i;
             b.reed[i]+=c->step;
-            float x=sine(b.reed[i])+(.2f+.8f*pressure)*lookup(wt_reed,course_read(b.reed[i],c));
-            mix(lr,x*pressure*b.stops*(i?.030f:.052f),.12f*(i-1));
+            float x=sine(b.reed[i])+tilt*lookup(wt_reed,course_read(b.reed[i],c));
+            mix(lr,x*pressure*stops*(i?.030f:.052f),dr.pan[i]);
         }
     }
     if (!b.strings) return;
+    float strings=.047f*b.strings*dr.now[STRINGS];
     if ((b.drones&2) && --b.wait<=0) {
         int i=b.next;
         plucked=i;
         pluck_age=0;
         b.next=(i+1)%4;
-        b.wait=(int)(.5f*rate*(gaps[i]+.024f*noise())/b.loop.speed);
+        float human=dr.now[HUMAN];
+        b.wait=(int)(.5f*rate*(gaps[i]+.048f*human*noise())/dr.now[PLUCK]);
         float tail=bridge(b.string[i],b.course+3+i,b.edge[i],b.pick[i],b.morph);
-        mix(b.residue,.047f*b.strings*b.level[i]*(1-b.pick[i])*tail*b.loop.bed,.12f*(i-1.5f));
+        mix(b.residue,strings*b.level[i]*(1-b.pick[i])*tail*b.loop.bed,dr.pan[i+3]);
         b.pick[i]=1;
-        b.level[i]=.94f+.06f*noise();
+        b.level[i]=.94f+.12f*human*noise();
         b.edge[i]=1;
     }
     for (int i=0;i<4;i++) {
         const Course *c=b.course+3+i;
         b.string[i]+=c->step;
         if (!b.level[i]) continue;
-        float loss=1-.47f*(1-body);
-        b.level[i]*=loss*loss;
+        b.level[i]*=dr.loss;
         b.edge[i]*=body*body;
         b.pick[i]*=flash*flash;
         if (!(b.tick&63)) {
@@ -696,7 +723,7 @@ static void drones(float *lr, float breath)
             b.pick[i]=clean(b.pick[i]);
         }
         float x=bridge(b.string[i],c,b.edge[i],b.pick[i],b.morph);
-        mix(lr,.047f*b.strings*b.level[i]*(1-b.pick[i])*x,.12f*(i-1.5f));
+        mix(lr,strings*b.level[i]*(1-b.pick[i])*x,dr.pan[i+3]);
     }
 }
 
@@ -875,9 +902,9 @@ static inline float reflection(Line *d, float pole)
 /* A settled pick is at least 146 ms old (>300 envelope time constants).
    Only the body and release still move. Keep the LFO phase running for
    instant re-entry to Explore, and both jawari dimensions at DAC rate. */
-static inline float sustain(Key *k, float *send)
+static inline float sustain(Key *k, int step, float *send)
 {
-    uint32_t q=k->phase+=k->step;
+    uint32_t q=k->phase+=step;
     int i=(int)k->frame;
     float wire=contact(k,q,i);
     advance_contact(k,i);
@@ -1127,6 +1154,8 @@ static void smooth_controls(void)
     b.mix=clean(b.mix+fast*(b.drum-b.mix));
     b.bend+=fast*(b.ratio-b.bend);
     b.sa+=fast*(b.tuning-b.sa);
+    dr.reference+=fast*(dr.goal-dr.reference);
+    if (fabsf(dr.goal-dr.reference)<.00003f) dr.reference=dr.goal;
     if (fabsf(b.bend-b.ratio)<.00003f*b.ratio) b.bend=b.ratio;
     b.pull=glide_pitch(b.pull,b.target);
     b.pitch=b.bend*(1+b.pull);
@@ -1134,7 +1163,7 @@ static void smooth_controls(void)
     b.morph=clean(b.morph+slow*(b.explore-b.morph));
     /* Stop only at the actual floating-point fixed point, never truncate a
        bend, an expression fade or a retune to meet the timing budget. */
-    if (!(b.tick&31) && b.bend==b.ratio && b.pull==b.target && b.sa==b.tuning &&
+    if (!(b.tick&31) && b.bend==b.ratio && b.pull==b.target && b.sa==b.tuning && dr.reference==dr.goal &&
         b.pressure==pressure && b.mix==mix_level && b.morph==morph) b.smoothing=0;
 }
 
@@ -1150,7 +1179,7 @@ static void glide_loop(void)
     l->bed=approach(l->bed,l->target_bed);
     if (l->interval!=l->target_interval) {
         l->interval=approach(l->interval,l->target_interval);
-        b.course_sa=0;
+        if (!(b.tick&15) || l->interval==l->target_interval) b.course_sa=0;
     }
     l->ramp=l->bed!=l->target_bed || l->latch!=l->target_latch || l->interval!=l->target_interval;
 }
@@ -1180,20 +1209,32 @@ void ens_tick(float *left, float *right)
     float lr[]={b.residue[0],b.residue[1]};
     backing(lr,breath);
     if (expression.depth || expression.remaining || expression.offset) ornament_tick();
-    int plain=b.pitch==1 && !b.morph && !b.pressure;
+    float live=b.pitch*dr.reference;
+    int plain=!b.morph && !b.pressure;
     for (int i=0;i<KEYS;i++) {
         Key *k=b.key+i;
         if (!k->active) continue;
         if (k->repeat && !--k->repeat) repick(k,lr);
-        /* Only low-band sitars have a cached nonzero step. */
-        int bent=b.phrase && (unsigned)(k->id-33*128)<3;
         Slide *s=expression.slide+i;
         if (s->left || s->velocity) slide_tick(k,s);
-        float pitch=bent ? b.pitch*(1+b.phrase) : b.pitch;
-        if (expression.offset && !k->latched && k->id<33*128)
+        float pitch=live;
+        unsigned slot=(unsigned)k->id-TAKE_ID;
+        if (slot<KEYS) {
+            /* On release keep this note's pitch even if its ID is reused. */
+            float *x=expression.take+i;
+            if (k->held && *x!=expression.target[slot]) *x=approach(*x,expression.target[slot]);
+            pitch=dr.reference*(1+*x);
+        } else if (b.phrase && (unsigned)(k->id-33*128)<3) pitch*=1+b.phrase;
+        else if (expression.offset && !k->latched && k->id<33*128)
             pitch*=1+expression.offset*touch[k->type].range;
-        float sample=plain && !bent && pitch==1 && k->step && !k->flash ? sustain(k,&send) :
-            play(k,breath,pitch,&send);
+        /* Retain the settled sitar shortcut under tuning and bends, but
+           never read the lowest bank beyond its anti-aliasing threshold. */
+        int step=plain && !k->flash ? k->step : 0;
+        if (step && pitch!=1) {
+            float f=k->hz*pitch;
+            step=f*(32*inverse)<=.36f ? (int)(scale*f) : 0;
+        }
+        float sample=step ? sustain(k,step,&send) : play(k,breath,pitch,&send);
         mix(lr,sample,k->pan);
     }
     if (send) b.ringing=(uint32_t)(rate*5);
@@ -1218,6 +1259,12 @@ void ens_tick(float *left, float *right)
     for (int i=0;i<2;i++) {
         b.dc[i]=clean(b.dc[i]+(49*inverse)*(lr[i]-b.dc[i]));
         lr[i]-=b.dc[i];
+    }
+    if (dr.tick) {
+        float x=dr.tick*sine(dr.phase+=dr.step);
+        lr[0]+=x; lr[1]+=x;
+        dr.tick*=click;
+        if (dr.tick<.00001f) dr.tick=0;
     }
     float over=fmaxf(fabsf(lr[0]),fabsf(lr[1]))-.64f;
     float gain=over>0 ? (.64f+.24f*over/(.24f+over))/(.64f+over) : 1;

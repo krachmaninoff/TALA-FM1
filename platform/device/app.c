@@ -86,6 +86,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 
 void app_panic(void)
 {
+    tala_transport=(tala_buttons&TALA_CHORD) ? TALA_CHORD : 0;
     tala_close_menu();
     /* Foreground only. On one core no render can be in flight here.
        Clear both DMA halves even if no more interrupts will arrive. Keep
@@ -106,72 +107,14 @@ void app_panic(void)
 #endif
 }
 
+#include "gestures.h"
+
 void app_input_only(void)
 {
-    static const int enc[NE] = {
-        [EN_SELECT] = T_MODE, [EN_ALGO] = T_SCALE, [EN_PRESET] = T_VOICE,
-        [EN_K1] = T_K1, [EN_K2] = T_K2, [EN_K3] = T_K3, [EN_K4] = T_K4
-    };
-    static const int buttons[][2] = {
-        {B_PLAY, T_PLAY}, {B_HOME, T_HOME}, {B_SEL, T_ACK}, {B_GLO, T_SOURCE},
-        {B_FX, T_FX}, {B_ARP, T_DRONE}, {B_SEQ, T_FILL}, {B_EDIT, T_SCALE_BANK}
-    };
     Ingress *q = &tala_rt.input;
-    uint32_t held = plat_buttons(), down = held & ~tala_buttons;
-    int mute = (held & (1u << B_REC)) != 0;
-    if (down & (1u << B_REC)) app_panic();
-    uint32_t frame = ingress_frame(q);
-    int menu=tala_menu.page;
-    if (!mute) tala_menu_input(held,down,frame);
-    if (!mute && (menu==1)!=(tala_menu.page==1))
-        ingress_control(q,frame,T_AUDITION,tala_menu.page==1?1:-1);
-    if (!mute) {
-        if (((held^tala_buttons)&(1u<<B_ENV)) ||
-            ((held&(1u<<B_ENV)) && (tala_buttons&(1u<<B_REC))))
-            ingress_control(q,frame,T_BEND,(held&(1u<<B_ENV)) ? 1 : -1);
-        if (menu<2 && (down & (1u<<B_OCTDN))) ingress_control(q,frame,T_OCTAVE,-1);
-        if (menu<2 && (down & (1u<<B_OCTUP))) ingress_control(q,frame,T_OCTAVE,1);
-    }
-    /* A menu may span a release. Drain releases but never write a new
-       Compose step behind it. Consume keys still down when exiting. */
-    int block=menu>=2 || tala_menu.page>=2;
-    panel_poll(&tala_panel,q,frame,mute || block);
-    if (block && !mute) {
-        uint32_t up=tala_forwarded & ~tala_panel.held;
-        for (int k=0;up && k<NKEYS;k++) if (up&(1u<<k)) {
-            ingress_key(q,frame,53+k,0);
-            up &= ~(1u<<k);
-        }
-        tala_forwarded &= tala_panel.held;
-    } else tala_forwarded=mute ? 0 : tala_panel.held;
-    if (!mute && menu<2 && menu==tala_menu.page) {
-        if (menu==1) down &= (1u<<B_PLAY)|(1u<<B_ARP)|(1u<<B_SEQ);
-        for (unsigned i = 0; i < sizeof buttons / sizeof buttons[0]; ++i)
-            if (down & (1u << buttons[i][0]))
-                ingress_control(q, frame, buttons[i][1], 1);
-    }
-    tala_buttons = held;
-    for (int i = 0; i < NE; ++i) {
-        int delta = plat_enc(i);
-        if (!mute && delta) {
-            if (block) {
-                if (!tala_pending && tala_menu.page>=2) tala_menu_turn(i,delta);
-                continue;
-            }
-            if (tala_menu.page==1 && !(i==EN_K1 && (held&(1u<<B_ENV)))) {
-                static const int expr[NE] = {
-                    [EN_SELECT]=T_ORNAMENT,[EN_PRESET]=T_VOICE,[EN_ALGO]=T_VELOCITY,
-                    [EN_K1]=T_ARTICULATION,[EN_K2]=T_GLIDE,[EN_K3]=T_DEPTH,[EN_K4]=T_RATE
-                };
-                ingress_control(q,frame,expr[i],delta);
-                continue;
-            }
-            /* A MIDI reset can reset the engine while ENV is still down. */
-            if (i==EN_K1 && (held&(1u<<B_ENV))) ingress_control(q,frame,T_BEND,1);
-            ingress_control(q, frame, enc[i], delta);
-        }
-    }
-    /* Drain while REC is held, but never let a busy port starve the base
+    uint32_t held=plat_buttons();
+    int exiting=tala_gestures(held,ingress_frame(q));
+    /* Drain during panic, but never let a busy port starve the base
        main loop (including its update service). SysEx stays with fm1-base. */
 #ifndef PLAT_HOST
     tala_now(&tala_input_clock);
@@ -179,7 +122,7 @@ void app_input_only(void)
     uint32_t pkt;
     int port;
     for (unsigned i = 0; i < 32 && plat_midi_in(&pkt, &port); ++i) {
-        if (mute || (port != PORT_USB && port != PORT_TRS)) continue;
+        if (tala_transport==TALA_CHORD || (port != PORT_USB && port != PORT_TRS)) continue;
 #ifdef PLAT_HOST
         uint32_t us = plat_ms() * 1000u;
 #else
@@ -187,10 +130,10 @@ void app_input_only(void)
         uint32_t us = tala_now(&tala_input_clock);
         us -= (tala_input_clock.tick + PLAT_TICKS_PER_US - 1u - stamp) / PLAT_TICKS_PER_US;
 #endif
-        ingress_midi(q, ingress_frame(q), us, port == PORT_USB ? 0 : 1,
-                     (pkt >> 8) & 255, (pkt >> 16) & 255, pkt >> 24);
+        tala_input_midi(q,us,port==PORT_USB ? 0 : 1,(pkt>>8)&255,(pkt>>16)&255,pkt>>24);
     }
-    plat_leds(held, tala_panel.held);
+    if (exiting) tala_audition(ingress_frame(q),0);
+    plat_leds(tala_lights(held,plat_ms()), tala_panel.held);
 }
 
 #ifndef PLAT_HOST
@@ -258,6 +201,7 @@ void app_ui_init(void)
 {
     touch_on(1);
     tala_buttons = plat_buttons(); /* no PLAY edge from a boot chord */
+    if (tala_buttons&TALA_REC) tala_transport=TALA_CHORD;
     tala_message = 0;
     tala_display_invalidate(&tala_display);
     tala_present();
@@ -301,6 +245,8 @@ int app_expect(const char *what, int *got)
     TALA_FIELD(octave) TALA_FIELD(scale) TALA_FIELD(title)
     TALA_FIELD(bend) TALA_FIELD(bend_range) TALA_FIELD(latch_count) TALA_FIELD(pad)
     TALA_FIELD(cursor) TALA_FIELD(melody) TALA_FIELD(lane) TALA_FIELD(seq_note) TALA_FIELD(arp_count)
+    TALA_FIELD(rec) TALA_FIELD(grid) TALA_FIELD(leadin) TALA_FIELD(loop_voice) TALA_FIELD(live_count)
+    TALA_FIELD(interval) TALA_FIELD(tuning)
 #undef TALA_FIELD
     return 0;
 }

@@ -8,6 +8,11 @@
 
 enum { PANEL=32, HELD=32, SEQUENCE_ID=33*128 };
 enum { CHORD=3 };
+static TalaTake takes[T_PATTERNS+1]
+#ifdef TALA_PI32_SINGLE_CORE
+    __attribute__((section(".pool")))
+#endif
+    ;
 typedef struct { uint8_t pitch[CHORD], velocity[CHORD]; } Step;
 typedef struct { Step notes[16]; int cursor, occupied, ties, chords, bent; } Line;
 /* Fixed 24 PPQN per cell. Keep curves and undo out of the small data bank.
@@ -46,6 +51,12 @@ static struct {
     float bend,pressure,gain,meter,fade;
 } s;
 
+static void take_stop(void);
+static void take_release(void);
+static void take_finish(void);
+static void take_reset(void);
+static void take_input(int ch,int key,int pitch,int vel);
+
 static int step(int base, int delta, int lo, int hi)
 {
     if (delta < lo-base) return lo;
@@ -62,6 +73,8 @@ static float hz(int key) { return (float)music_hz(440,100*(key-69)); }
 #endif
 static void config(void)
 {
+    ens_drone(s.v.backing,s.v.tuning);
+    s.v.sa_mhz=(int)(1000.f*hz(s.v.sa)*exp2f(s.v.tuning/1200.f)+.5f);
     ens_expression(s.v.ornament,s.v.depth,s.v.rate,s.v.articulation==2?s.v.glide:0);
     ens_settings(hz(s.v.sa),s.v.drone,s.v.mix,s.v.mode==T_EXPLORE);
     ens_backing(s.v.latch_level,s.v.bed_level,s.v.loop_speed,s.v.interval);
@@ -90,8 +103,11 @@ static void refresh_line(void)
 
 static void choose(int index)
 {
+    take_stop();
     finish_write();
     s.v.pattern=index;
+    s.v.loop_voice=takes[index].voice;
+    s.v.full=0;
     s.v.count=tala_scores[index].grid.counts;
     s.v.muted=s.masks[index];
     s.v.pending=0;
@@ -118,12 +134,14 @@ static void clear_arp(void)
 
 static void stop(void)
 {
+    take_stop();
     finish_write();
     if (s.v.running) ens_damp_drums();
     release_sequence();
     s.last_arp=-1;
     s.v.pad=0;
     s.v.running=s.v.fill=s.v.beat=s.v.group=s.v.cycle=s.v.bol=s.struck=0;
+    s.v.rec=T_STEP;
     s.origin=s.rounds=0;
     s.last_sub=s.fill_next=0;
     if (s.v.pending) choose(s.v.pending-1);
@@ -150,9 +168,12 @@ void tala_init(unsigned num,unsigned den)
 {
     memset(&s,0,sizeof s);
     memset(curves,0,sizeof curves);
+    memset(takes,0,sizeof takes);
+    take_reset();
     s.v=(TalaView){.bpm=120,.motion=1,.sa=48,.mix=76,.note=-1,.title=1,
                     .seq_note=-1,.bend_range=2,.latch_level=100,.bed_level=100,
                     .depth=30,.rate=45,.glide=18,.fav_scale={1,2,4,5},.fav_pattern={1,0,4,3},
+                    .backing={{100,100,50,50},{100,50,50,50},{50,50,50,50}},.grid=3,.leadin=2,
                    .loop_speed=100,.audible_voice=-1,.pulse_ms=-1,.param={
                        {22,40,65,0},{0,50,46,0},{50,50,50,50},
                        {0,32,50,65},{0,20,60,35},{0,45,30,50}}};
@@ -179,10 +200,12 @@ static void clear_panel(void)
 static void change_mode(int mode)
 {
     if (s.v.mode==mode) return;
+    take_stop();
     clear_panel();
     clear_arp();
     release_sequence();
     s.v.mode=mode;
+    s.v.rec=s.v.running && mode==T_COMPOSE ? T_LISTEN:T_STEP;
     s.v.lane=s.v.pad=s.v.split=0;
     config();
 }
@@ -209,6 +232,7 @@ static void remember(void)
     TalaView *v=&s.v;
     s.previous=(LastEdit){v->muted,v->lane,s.lines[v->pattern]};
     curves[T_PATTERNS]=curves[v->pattern];
+    takes[T_PATTERNS]=takes[v->pattern];
     v->undo=1;
 }
 
@@ -344,10 +368,17 @@ static void held_time(unsigned frames)
     if (s.gesture.phase>=beat) {s.gesture.phase-=beat;extend();}
 }
 
+#include "recorder.h"
+
 static void undo(void)
 {
     TalaView *v=&s.v;
     if (!v->undo || v->mode!=T_COMPOSE) return;
+    take_stop();
+    release_sequence();
+    takes[v->pattern]=takes[T_PATTERNS];
+    v->loop_voice=takes[v->pattern].voice;
+    v->full=0;
     if (s.previous.lane!=v->lane) clear_panel();
     else finish_write();
     s.lines[v->pattern]=s.previous.line;
@@ -368,10 +399,11 @@ static void pull(int down)
 void tala_control(int action,int d)
 {
     TalaView *v=&s.v;
-    if (!d || (unsigned)action>T_AUDITION) return;
+    if (!d || (unsigned)action>T_INTERVAL) return;
     v->title=0;
     v->focus=action;
     s.focus_frame=s.frames;
+    if (action>=T_RECORD) { take_control(action,d); return; }
     if (v->fx) {
         int page=v->fx_page;
         if (action==T_HOME) { v->fx=0; return; }
@@ -403,6 +435,7 @@ void tala_control(int action,int d)
     }
     switch (action) {
     case T_AUDITION:
+        if (d>0 && v->mode==T_COMPOSE) take_finish();
         if (v->mode==T_COMPOSE) clear_panel();
         s.audition=d>0;
         return;
@@ -432,13 +465,16 @@ void tala_control(int action,int d)
             s.follower.running=false;
             stop();
         } else if (v->running) stop();
-        else v->running=master_init(&s.master,s.num,s.den,1000u*v->bpm);
+        else {
+            v->running=master_init(&s.master,s.num,s.den,1000u*v->bpm);
+            if (v->running) take_start();
+        }
         return;
     case T_ACK:
         if (s.follower.loss_latched) follow_ack_loss(&s.follower);
         else if (v->mode==T_DRONE_MODE) clear_panel();
         else if (v->mode==T_LIVE) {v->split^=1; v->pad=0;}
-        else if (v->mode==T_COMPOSE && !v->lane) {
+        else if (v->mode==T_COMPOSE && !v->running && v->rec==T_STEP && !v->lane) {
             if (v->writing) {s.gesture.manual=1;extend();}
             else {remember();write_cell(0,0,0);}
         }
@@ -446,7 +482,7 @@ void tala_control(int action,int d)
     case T_BEND: pull(d>0); return;
     case T_UNDO: if (!v->fx) undo(); return;
     case T_HOME: change_mode(T_RIYAZ); return;
-    case T_FX: v->fx^=1; return;
+    case T_FX: if (!v->fx) take_finish(); v->fx^=1; return;
     case T_MOTION: v->motion^=1; return;
     case T_SOURCE:
         if (!v->running && !s.follower.running) {
@@ -459,13 +495,13 @@ void tala_control(int action,int d)
     case T_OCTAVE: v->octave=step(v->octave,d,-3,3); return;
     case T_SCALE: v->scale=rotate(v->scale,d,T_SCALES); return;
     case T_SCALE_BANK:
-        if (v->mode==T_COMPOSE) {clear_panel();v->lane^=1;}
+        if (v->mode==T_COMPOSE) {take_finish();clear_panel();v->lane^=1;}
         else v->scale=tala_scale_bank(v->scale,d);
         return;
     case T_DISMISS: return;
     case T_MODE: change_mode(rotate(v->mode,d,5)); return;
     case T_FILL:
-        if (v->mode==T_COMPOSE && !v->running) { clear_panel(); v->lane^=1; }
+        if (v->mode==T_COMPOSE && !v->running) { take_finish();clear_panel(); v->lane^=1; }
         else {
             v->fill^=1;
             /* A request after the last playable subdivision must not vanish. */
@@ -498,6 +534,7 @@ void tala_control(int action,int d)
 static void remove_note(unsigned i)
 {
     Down n=s.down[i];
+    if (s.v.mode==T_COMPOSE) take_input(n.channel,n.key,n.pitch,0);
     ens_release(n.channel*128+n.key);
     --s.held;
     for (;i<s.held;i++) s.down[i]=s.down[i+1];
@@ -601,7 +638,10 @@ void tala_key(int key,int vel)
         return;
     }
     note(PANEL,key,vel);
-    if (v->mode==T_COMPOSE) write_key(key,vel);
+    if (v->mode==T_COMPOSE) {
+        if (v->running) {if (vel) take_input(PANEL,key,v->note,vel);}
+        else if (v->rec==T_STEP) write_key(key,vel);
+    }
     if (v->mode==T_EXPLORE && (unsigned)i<27) {
         v->arp_count+=!!vel-!!s.arp[i];
         s.arp[i]=vel ? v->note+1 : 0;
@@ -631,7 +671,7 @@ static void sequence(int beat,int sub)
         s.sounding=*t;
         s.origin_step=beat;
         for (int j=0;j<CHORD && t->velocity[j];j++) {
-            ens_note(SEQUENCE_ID+j,v->voice,hz(t->pitch[j]),t->velocity[j]/127.f);
+            ens_note(SEQUENCE_ID+j,v->loop_voice ? v->loop_voice-1 : v->voice,hz(t->pitch[j]),t->velocity[j]/127.f);
             v->voices++;
             if (t->pitch[j]>v->seq_note) v->seq_note=t->pitch[j];
         }
@@ -660,12 +700,13 @@ static void sequence(int beat,int sub)
 static void clock_edge(uint64_t pulse)
 {
     TalaView *v=&s.v;
+    if (v->mode==T_COMPOSE && take_count_in(pulse)) return;
     uint64_t relative=pulse-s.origin;
     int sub=(int)(relative%24);
     s.last_sub=sub;
     int quarter=v->fill && (sub==6 || sub==18);
     int resume=v->mode==T_COMPOSE && !v->beat;
-    if (sub && sub!=12 && !quarter && !resume && !(v->mode==T_COMPOSE && v->voices)) return;
+    if (sub && sub!=12 && !quarter && v->mode!=T_COMPOSE) return;
     int beat=(int)(relative/24%v->count);
     uint64_t cycle=s.rounds+relative/(24*v->count);
     if (!beat && !sub && relative) {
@@ -679,6 +720,7 @@ static void clock_edge(uint64_t pulse)
         }
     }
     const TalaScore *score=&tala_scores[v->pattern];
+    if (v->mode==T_COMPOSE) take_clock(beat*24+sub);
     if (!sub || sub==12 || resume) sequence(beat,sub);
     if (v->mode==T_COMPOSE && v->voices) {
         int cents=(v->bent&(1<<beat)) ? curves[v->pattern].cents[beat][sub] : 0;
@@ -740,7 +782,7 @@ void tala_midi(int port,int status,int a,int b,uint32_t us)
             s.v.title=0;
             if (f->position_uncertain) { f->running=false;stop(); }
             else {
-                s.v.running=1;
+                if (!s.v.running) {s.v.running=1;take_start();}
                 if (s.v.writing && !s.gesture.manual && ++s.gesture.ticks==24) {
                     s.gesture.ticks=0;
                     extend();
@@ -751,15 +793,21 @@ void tala_midi(int port,int status,int a,int b,uint32_t us)
         return;
     }
     switch (status&0xf0) {
-    case 0x80: note(ch,a,0); break;
-    case 0x90: note(ch,a,b); break;
+    case 0x80: case 0x90: {
+        int velocity=(status&0xf0)==0x80 ? 0:b;
+        note(ch,a,velocity);
+        if (s.v.mode==T_COMPOSE && velocity) take_input(ch,a,a,velocity);
+        break;
+    }
     case 0xb0:
         if (a==120) { tala_panic();return; }
         if (a==64 || a==123) {
             s.pedal[ch]=a==64 && b>=64;
             if (!s.pedal[ch]) for (unsigned i=s.held;i>0;i--) {
                 Down n=s.down[i-1];
-                if (n.channel==ch && (a==123 || n.sustained)) remove_note(i-1);
+                if (n.channel==ch && (a==123 || n.sustained)) {
+                    remove_note(i-1);
+                }
             }
         }
         if (a==1) s.pressure=b/127.f;
@@ -823,6 +871,7 @@ static int age(uint64_t then)
 void tala_view(TalaView *v)
 {
     *v=s.v;
+    if (v->mode==T_COMPOSE) take_view(v);
     v->fx_active=0;
     for (int page=0;page<FX_PAGES;page++) {
         const int *p=v->param[page];

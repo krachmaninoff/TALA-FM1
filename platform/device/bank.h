@@ -31,7 +31,8 @@ static int bank_object(int slot,int side,int part)
     return OBJ_BANK0+(2*slot+side)*BANK_PARTS+part;
 }
 
-/* TBK1, slot, side, part, codec version, LE32 generation and complement. */
+/* TBK1, slot, side, part, envelope version, LE32 generation and complement.
+   Both session formats use the original envelope and backup object map. */
 static void bank_header(int slot,int side,int part,uint32_t gen)
 {
     uint8_t *p=tala_bank_block;
@@ -60,7 +61,7 @@ static int bank_read(int slot,int side,int part,uint32_t *gen)
     if (!g) return -1;
     if (!part) {
         p+=BANK_HEAD;
-        if (p[0]!='T' || p[1]!='A' || p[2]!='L' || p[3]!='A' || p[4]!=1 || p[5] ||
+        if (p[0]!='T' || p[1]!='A' || p[2]!='L' || p[3]!='A' || (p[4]!=1 && p[4]!=2) || p[5] ||
             p[6]!=(T_SESSION_SIZE&255) || p[7]!=T_SESSION_SIZE>>8) return -1;
     }
     *gen=g;
@@ -177,6 +178,7 @@ static int bank_save(int slot,const char *name)
         return 0;
     }
     BankEntry next;
+    bank_data[0]=0; /* A rejected pack must never recommit the previous read. */
     tala_pack(bank_data,label);
     if (!tala_check(bank_data,next.name)) return 0;
     if (slot==last) {
