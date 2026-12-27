@@ -32,7 +32,8 @@ const noteNames = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A',
 const modes = ['Riyaz', 'Drone', 'Live', 'Compose', 'Explore'];
 const fxNames = ['Reverb', 'Delay', 'EQ', 'Chorus', 'Phaser', 'Tremolo'];
 const codes = ['KeyZ','KeyS','KeyX','KeyD','KeyC','KeyF','KeyV','KeyB','KeyH','KeyN','KeyJ','KeyM',
-  'KeyQ','Digit2','KeyW','Digit3','KeyE','Digit4','KeyR','KeyT','Digit6','KeyY','Digit7','KeyU','KeyI','Digit9','KeyO'];
+  'KeyQ','Digit2','KeyW','Digit3','KeyE','Digit4','Digit5','KeyT','Digit6','KeyY','Digit7','KeyU','KeyI','Digit9','KeyO'];
+const PLAY=10, REC=11, panicMask=(1<<PLAY)|(1<<REC);
 const keyElements = [], buttonElements = [], owners = new Map(), buttonOwners = new Map();
 let ctx, node, ready = false, loading = false, frameCount = 0, selectedMIDI;
 let master = 2200, currentState = [], buttonMask = 0;
@@ -44,6 +45,7 @@ const post = (m) => {
   else if(loading) pending.push(m);
 };
 const keyPost = (key, velocity) => post({ type:'app', part:'tala', op:'key', key, velocity });
+const buttonsPost = (mask,panic=false) => post({type:'app',part:'tala',op:'buttons',mask,panic});
 function el(tag, attrs, parent = svg) {
   const e = document.createElementNS(NS, tag);
   for (const [k,v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -73,32 +75,27 @@ function noteOff(key, owner) {
   keyElements[key].classList.remove('held');
   keyElements[key].setAttribute('aria-pressed','false');
 }
+function showButton(bit,down) {
+  buttonElements[bit].classList.toggle('held',down);
+  buttonElements[bit].setAttribute('aria-pressed',String(down));
+}
 function buttonOn(bit,owner) {
   if (paused) return;
-  if (!buttonOwners.has(bit)) buttonOwners.set(bit,new Map());
-  buttonOwners.get(bit).set(owner,performance.now());
+  if (!buttonOwners.has(bit)) buttonOwners.set(bit,new Set());
+  buttonOwners.get(bit).add(owner);
+  if (buttonMask & (1<<bit)) return;
   buttonMask |= 1<<bit;
-  post({type:'buttons',mask:buttonMask});
-  buttonElements[bit].classList.add('held');
-  buttonElements[bit].setAttribute('aria-pressed','true');
+  if ((buttonMask & panicMask)===panicMask) return panic();
+  buttonsPost(buttonMask);
+  showButton(bit,true);
 }
 function buttonOff(bit,owner) {
-  const group=buttonOwners.get(bit), started=group?.get(owner);
-  if (started === undefined) return;
-  const release=()=>{
-    if (group.get(owner)!==started) return;
-    group.delete(owner);
-    if (group.size) return;
-    buttonOwners.delete(bit);buttonMask &= ~(1<<bit);
-    post({type:'buttons',mask:buttonMask});
-    buttonElements[bit].classList.remove('held');
-    buttonElements[bit].setAttribute('aria-pressed','false');
-  };
-  // The host polls inputs at 16 ms. Fast clicks still need a real button edge.
-  const delay=32-(performance.now()-started);
-  if (delay>0) setTimeout(release,delay); else release();
+  const group=buttonOwners.get(bit);
+  if (!group?.delete(owner) || group.size) return;
+  buttonOwners.delete(bit);buttonMask &= ~(1<<bit);
+  buttonsPost(buttonMask);
+  showButton(bit,false);
 }
-function tap(bit) { const owner=Symbol();buttonOn(bit,owner);buttonOff(bit,owner); }
 function holdable(g,down,up) {
   g.addEventListener('pointerdown',(e)=>{
     if (e.button!==0) return;
@@ -106,8 +103,8 @@ function holdable(g,down,up) {
   });
   for (const event of ['pointerup','pointercancel','lostpointercapture'])
     g.addEventListener(event,(e)=>up(e.pointerId));
-  g.addEventListener('keydown',(e)=>{if (['Enter',' '].includes(e.key)) {e.preventDefault();if(!e.repeat)down('focus');}});
-  g.addEventListener('keyup',(e)=>{if(['Enter',' '].includes(e.key)){e.preventDefault();up('focus');}});
+  g.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();if(!e.repeat)down('focus');}});
+  g.addEventListener('keyup',(e)=>{if(e.key==='Enter'){e.preventDefault();up('focus');}});
   g.addEventListener('blur',()=>up('focus'));
 }
 
@@ -167,16 +164,16 @@ for(let i=0;i<4;i++)knob(642+i*106,106,`K${i+1}`,3+i,`K${i+1}, assignment on ins
 function button(x,y,w,h,label,bit,help) {
   const g=el('g',{class:'ctl button',tabindex:0,role:'button','aria-label':help||label,'aria-pressed':'false','data-bit':bit});
   rect(x,y,w,h,7,'control-face',g);text(x+w/2,y+h/2+5,label,g);
-  el('circle',{cx:x+w-9,cy:y+9,r:1.9,class:'led'},g);
+  el('circle',{cx:x+w-9,cy:y+9,r:bit===PLAY||bit===REC?3.5:1.9,class:'led'},g);
   buttonElements[bit]=g;holdable(g,(id)=>buttonOn(bit,id),(id)=>buttonOff(bit,id));
 }
 button(73,285,79,31,'OCT −',12,'Octave down');button(178,285,79,31,'OCT +',13,'Octave up');
 const labels=['FX','SEL','ENV','LFO','EDIT','GLO','HOME','SAVE','ARP','SEQ','PLAY','REC'];
-const helps=['Effects rack','Context action','Hold to bend','Motion; hold for Expression','Scale group, interval or Compose lane','Clock source while stopped',
-  'Return home or leave effects','Undo; hold for Sessions','Backing drone','Fill, or lane while Compose is stopped','Play or stop','Panic'];
+const helps=['Effects rack','Context action','Hold to bend','Motion; hold for Expression','Scale group, interval or Compose lane; hold for record settings in Compose','Clock source while stopped',
+  'Return home or leave effects','Undo; hold for Sessions','Backing drone; hold for mixer','Fill, or lane while Compose is stopped','Play or stop, Space','Record in Compose, panic elsewhere, R'];
 for(let i=0;i<12;i++)button(608+(i%6)*64,181+Math.floor(i/6)*68,51,43,labels[i],i,helps[i]);
-const shortcuts=['KeyA','KeyG','ShiftLeft','KeyL','KeyK','KeyP','Home','Backspace','BracketLeft','BracketRight','Space','Escape','Minus','Equal'];
-const caps=['A','G','Shift','L','K','P','Home','Backspace','[',']','Space','Esc','−','='];
+const shortcuts=['KeyA','KeyG','ShiftLeft','KeyL','KeyK','KeyP','Home','Backspace','BracketLeft','BracketRight','Space','KeyR','Minus','Equal'];
+const caps=['A','G','Shift','L','K','P','Home','Backspace','[',']','Space','R','−','='];
 function mapRows(id,rows) {
   const list=$(id);
   list.replaceChildren();
@@ -187,9 +184,16 @@ function mapRows(id,rows) {
     list.append(term,desc);
   }
 }
-const overlays=['','Expression','Sessions','Favorites','Factory'];
+const overlays=['','Expression','Sessions','Favorites','Factory','Backing mix','Tanpura','Reed','Record settings'];
+const grids=['Off','1/4','1/8','1/16','1/8T'], countIns=['None','Four clicks','One cycle'];
+const loopVoices=['Auto · played voice','Harmonium','Bansuri','Sitar','Vowel','Pad','Sarod','Santoor','Veena','Sarangi','Shehnai','Ravanhatta','Dotara','Jaltarang'];
+const initialState=()=>Array(50).fill(0);
 function updateMap(s){
   const [mode,fx,page,running,fill,,,,,bend,clock,split,,,,lane,lost,overlay,slot,art,orn,depth,rate,glide,velocity]=s;
+  const [rec,grid,leadin,remaining,,voice,full,,interval,tuning,sa]=s.slice(25);
+  const compose=mode===3&&!fx, armed=rec===2, capture=rec===3||rec===4;
+  const backing=overlay>=5&&overlay<=7, settings=overlay===8;
+  const erase=slot?'Drum edits':'Melody';
   let names=fx?[['Level','Decay','Tone','Type'],['Level','Time','Feedback','Type'],['Low','Mid','High','Frequency'],['Mix','Rate','Depth','Width'],['Mix','Rate','Depth','Feedback'],['Depth','Rate','Shape','Width']][page]:mode===1?['Sa','Latched keys','Backing','Pluck rate']:['Sa','Rhythm',clock?'External tempo':'Tempo','Drum level'];
   if(bend)names[0]='Bend range';
   let select=fx?'Effect page':'Playing mode',preset='Instrument',algo='Pitch collection',values=[];
@@ -199,40 +203,74 @@ function updateMap(s){
     if(bend){names[0]='Bend range';values[0]=`${bend/100} st`;}
     select='Ornament · '+['None','Andolan','Gamak','Vibrato'][orn];
     preset='Voice';algo='Velocity · '+['Normal','Soft','Firm','Fixed'][velocity];
+  }else if(backing){
+    names=[['Tanpura level','Reed level','Tanpura pan','Reed pan'],['Speed','Jawari','Decay','Humanize'],['Bellows speed','Bellows depth','Detune','Brightness']][overlay-5];
+    const first=36+(overlay-5)*4;
+    values=s.slice(first,first+4).map(n=>`${n}%`);
+    select='Mix / Tanpura / Reed';
+    algo=`Tune ±100 cents · ${tuning>0?'+':''}${tuning}`;
+  }else if(settings){
+    names=['Grid','Count-in','Loop voice','Erase'];
+    values=[grids[grid],countIns[leadin],loopVoices[voice],erase];
+    select=preset=algo='—';
   }else if(overlay>=2){
     names=overlay===2?['Name position','Letter','—','—']:['—','—','—','—'];
     select=['Slot','Pair','Patch'][overlay-2]+' '+(slot+1);
     preset=algo='—';
   }
   const context=names.map((n,i)=>n==='—'?'':`K${i+1} ${n}`).filter(Boolean);
-  if(overlay>=2)context.unshift('SELECT '+select);
+  if(overlay>=2 && select!=='—')context.unshift('SELECT '+select);
   $('#context').textContent=context.join('   ·   ');
   names.forEach((name,i)=>{knobHints[i].textContent=name;});
   $('#map-mode').textContent=overlays[overlay] || modes[mode]+(mode===3?(lane?' / Drums':' / Melody'):'')+(fx?' / '+fxNames[page]:'');
   mapRows('#knobs',[['MASTER','Output level'],['SELECT',select],['PRESET',preset],['ALGO',algo],...names.map((n,i)=>['K'+(i+1),values.length?`${n} · ${values[i]}`:n])]);
-  const sel=lost?'Acknowledge clock loss':fx?'Toggle bypass':['No action','Clear latches',split?'Restore full keys':'Split tabla pads',lane?'No action':'Rest / tie held note','No action'][mode];
+  const sel=lost?'Acknowledge clock loss':fx?'Toggle bypass':['No action','Clear latches',split?'Restore full keys':'Split tabla pads',running||armed||lane?'No action':'Rest / tie held note','No action'][mode];
   const actions=[fx?'Close rack':'Open rack',sel,'Hold to bend · K1 range','Motion · hold Expression',
-    mode===3?'Switch lanes':mode===1&&!fx?'Backing interval':'Next scale group',running?'Stop to change clock':'Clock source',
-    fx?'Close rack':'Return to Riyaz','Undo · hold Sessions','Cycle backing',
-    mode===3&&!running?'Switch lanes':fill?'Cancel fill':'Cue one-shot fill',clock?'Stop external playback':'Play / stop','Panic','Octave down','Octave up'];
+    compose?'Lane · hold Record settings':mode===1&&!fx?'Backing interval':'Next scale group',running?'Stop to change clock':'Clock source',
+    fx?'Close rack':'Return to Riyaz','Undo · hold Sessions','Cycle · hold Backing mix',
+    compose&&!running?'Switch lanes':fill?'Cancel fill':'Cue one-shot fill',
+    running?'Stop':clock?'External start':armed?(leadin?'Count in → REC / DUB':'Start REC / DUB'):compose?'Play · audition keys':'Play',
+    !compose||overlay?'Panic':capture?'End capture · keep playing':armed?'Disarm':running?'Start REC / DUB':'Arm recording','Octave down','Octave up'];
   if(overlay)actions[6]='Exit '+overlays[overlay];
   if(overlay===1){
     for (const i of [0,1,4,5])actions[i]='—';
     actions[3]='Exit Expression';actions[7]='Hold for Sessions';
   }
   if(overlay>=2){
-    for (const i of [0,2,3,5,8,9,10,12,13])actions[i]='—';
-    if(running)actions[10]='Stop';
-    actions[4]='Next: '+overlays[overlay===4?2:overlay+1];
-    actions[1]=['Twice: recall slot','Recall pair','Twice: load patch'][overlay-2];
-    actions[7]=['Twice: save slot','Pin scale / rhythm','—'][overlay-2];
+    for (const i of [0,1,2,3,4,5,7,8,9,12,13])actions[i]='—';
+    if(!running&&!backing)actions[PLAY]='—';
+    if(backing){
+      actions[4]='Interval · '+['Pa','Ma','Ni','Sa'][interval];
+      actions[8]='Cycle backing';
+      actions[2]='Hold to bend';
+    }else if(settings){
+      actions[1]=running?'Stop to erase':`${s[48]?'Confirm':'Twice:'} erase ${erase.toLowerCase()}`;
+      actions[7]='Undo after exit';
+    }else{
+      actions[4]='Next: '+overlays[overlay===4?2:overlay+1];
+      actions[1]=['Twice: recall slot','Recall pair','Twice: load patch'][overlay-2];
+      actions[7]=['Twice: save slot','Pin scale / rhythm','—'][overlay-2];
+    }
   }
+  $('#map-help').textContent=backing?`Sa ${(sa/1000).toFixed(2)} Hz · SELECT changes page. HOME exits.`:
+    settings?'Stop, choose with K4, then press SEL twice. HOME exits. Tap SAVE to undo.':
+    compose&&!overlay?(capture?'Recording live. Tap REC to return to audition.':armed?(running?'Counting in. Recording starts after the last click.':'ARM · Release REC before PLAY. Press both together for panic.'):running?'Keys audition without writing. Tap REC to record.':'STEP · Tap REC, release it, then PLAY to record. Hold K for settings (600 ms).'):
+    'Hold 600 ms: L for Expression, Backspace for Sessions or [ for Backing mix.';
   const rows=actions.map((action,i)=>[labels[i]||['OCT −','OCT +'][i-12],action,caps[i]]);
   mapRows('#actions',[0,1,4,5,6,7,3].map(i=>rows[i]));
-  mapRows('#performance',[10,9,8,2,12,13,11].map(i=>rows[i]));
+  mapRows('#performance',[PLAY,REC,9,8,2,12,13].map(i=>rows[i]).concat([['PANIC','PLAY + REC','Esc']]));
+
+  const transport=mode===3?['STEP · STOPPED','PLAY · AUDITION',remaining?`ARM · COUNT-IN ${remaining}`:'ARM','REC','DUB'][rec]:running?'PLAYING':'STOPPED';
+  const title=overlays[overlay] || (fx?fxNames[page]:modes[mode]);
+  const engine=$('#engine-status');
+  if(ready)engine.lastChild.textContent=`${title} / ${transport}${compose&&full?' · FULL':''}${fill?' · FILL ARMED':''}`.toUpperCase();
+  engine.dataset.transport=armed?'arm':capture?'rec':running?'play':'stop';
+  buttonElements[PLAY].querySelector('text').textContent=running?'STOP':'PLAY';
+  for(const bit of [PLAY,REC])buttonElements[bit].setAttribute('aria-label',`${labels[bit]}: ${actions[bit]}, ${caps[bit]}`);
+  buttonElements[REC].classList.toggle('armed',armed);
 }
 const knobHints=Array.from({length:4},(_,i)=>text(642+i*106,158,'',svg,'panel-label assignment'));
-updateMap(Array(25).fill(0));
+updateMap(initialState());
 rect(52,373,956,209,14,'tray');
 const whites=[0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26];
 const blacks=[1,3,5,8,10,13,15,17,20,22,25];
@@ -262,9 +300,8 @@ function framebuffer(fb) {
 function state(s) {
   const previous=currentState;
   currentState=s;
-  if ([0,1,2,3,4,9,10,11,15,16,17,18,19,20,21,22,23,24].every(i=>s[i]===previous[i]))return;
-  const details=s[1]?`${fxNames[s[2]]} / SELECT page · SEL bypass`:`${modes[s[0]]} / ${s[4]?'FILL ARMED':s[3]?'PLAYING':'STOPPED'}`;
-  $('#engine-status').lastChild.textContent=(overlays[s[17]] || details).toUpperCase();
+  // Beat, pulse and event counters update diagnostics without rebuilding the map.
+  if (s.every((v,i)=>v===previous[i]||[5,6,7,8,12,13,14,29,32,49].includes(i)))return;
   updateMap(s);
 }
 function status(s){$('#status').textContent=s;}
@@ -321,17 +358,20 @@ async function start() {
     });
     node.connect(ctx.destination);node.port.postMessage({type:'load',wasm,master,store:saves.load()},[wasm]);
     await boot;audioLabel();status('');
-    state(Array(25).fill(0));
+    state(initialState());
     for (const m of pending.splice(0)) post(m);
     if(ctx.state==='suspended')bootDisplay();
   }catch(e){status(`Could not start: ${e.message}`);node?.disconnect();await ctx?.close();ctx=null;node=null;ready=false;$('#start').textContent='Retry';}
   finally{loading=false;$('#start').disabled=false;}
 }
-function releaseAll() {
+function panic(){
+  // Consume both halves of a physical chord, even if one finger stays down.
+  // No delayed up can re-assert REC alone or restart playback.
+  for(const bit of buttonOwners.keys())showButton(bit,false);
+  buttonOwners.clear();buttonMask=0;
+  buttonsPost(panicMask,true);
   for(const [key,group] of [...owners])for(const owner of [...group])noteOff(key,owner);
-  for(const [bit,group] of [...buttonOwners])for(const owner of [...group.keys()])buttonOff(bit,owner);
 }
-function panic(){releaseAll();tap(11);}
 $('#start').addEventListener('click',start);
 for(const name of ['pointerdown','pointerup','keydown','touchend']){
   document.addEventListener(name,e=>{if(!e.target.closest?.('#start'))unlock();},{capture:true,passive:true});
@@ -339,23 +379,26 @@ for(const name of ['pointerdown','pointerup','keydown','touchend']){
 start();
 $('#panic').addEventListener('click',panic);
 $('#velocity').addEventListener('input',e=>$('output').value=e.target.value);
-window.addEventListener('blur',()=>{if(ready)panic();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&ready)panic();});
+window.addEventListener('blur',panic);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)panic();});
 const keyMap=new Map(codes.map((c,i)=>[c,i]));
 document.addEventListener('keydown',e=>{
+  if(e.code==='Escape'){
+    if(!e.repeat)panic();
+    return; // Also let the browser dismiss the enlarged screen.
+  }
   if(e.ctrlKey||e.altKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;
-  // Focused panel controls keep their own Space/Enter and arrows.
-  if(['Space','Enter'].includes(e.code)&&e.target.closest('button,[role=button]'))return;
+  // Enter activates focused controls; Space always drives the transport.
   if(keyMap.has(e.code)){e.preventDefault();if(!e.repeat)noteOn(keyMap.get(e.code),'k'+e.code);}
   const bit=shortcuts.indexOf(e.code==='ShiftRight'?'ShiftLeft':e.code);
-  if(bit<0 || (bit===11 && $('#large-screen').open))return;
+  if(bit<0)return;
   e.preventDefault();if(e.repeat)return;
-  if(bit===11)panic();else if([2,3,7].includes(bit))buttonOn(bit,e.code);else tap(bit);
+  buttonOn(bit,e.code);
 });
 document.addEventListener('keyup',e=>{
   if(keyMap.has(e.code))noteOff(keyMap.get(e.code),'k'+e.code);
   const bit=shortcuts.indexOf(e.code==='ShiftRight'?'ShiftLeft':e.code);
-  if([2,3,7].includes(bit))buttonOff(bit,e.code);
+  if(bit>=0)buttonOff(bit,e.code);
 });
 $('#screen-zoom').addEventListener('click',()=>$('#large-screen').showModal());
 $('#close-screen').addEventListener('click',()=>$('#large-screen').close());

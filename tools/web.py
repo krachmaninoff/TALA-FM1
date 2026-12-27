@@ -56,7 +56,7 @@ def main():
         assert text.count(old) == 1
         builder.write_text(text.replace(old, 'return 0'), encoding='utf8')
         env = dict(os.environ, PYTHONUTF8='1')
-        run(sys.executable, 'tools/build.py', 'tala', '--web', '--release', '1.1.0', cwd=root, env=env)
+        run(sys.executable, 'tools/build.py', 'tala', '--web', '--release', device.VERSION, cwd=root, env=env)
         sys.path.insert(0,str(root/'tools'))
         from make_site import tool_pages
         backup=site/'backup'
