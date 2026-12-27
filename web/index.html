@@ -18,7 +18,7 @@
   <main>
     <div id="notices"><p id="status" role="status"></p><p id="storage-error" role="alert"></p></div>
     <section class="instrument" aria-label="Interactive M-VAVE FM-1">
-      <div class="instrument-top"><span>TĀLA 1.1 · SESSIONS + EXPRESSION</span><span id="engine-status"><i></i> LOADING</span></div>
+      <div class="instrument-top"><span>TĀLA <span class="muted">v1.2</span></span><span id="engine-status"><i></i> LOADING</span></div>
       <div class="device" id="device">
         <svg id="panel" viewBox="0 0 1060 640" aria-label="FM-1 line drawing with playable keys and controls"></svg>
         <div class="lcd"><button id="screen-zoom" aria-label="Enlarge the live instrument screen"><canvas id="screen" width="240" height="240" aria-label="Live TĀLA instrument display"></canvas></button><span class="model">M-VAVE FM-1</span></div>
@@ -28,13 +28,13 @@
     <section class="toolbar" aria-label="Browser controls">
       <div class="keyboard-hint"><span class="small-label">COMPUTER KEYS</span><span><kbd>Z</kbd>–<kbd>M</kbd> lower octave <span class="muted">/</span> <kbd>Q</kbd>–<kbd>O</kbd> upper</span></div>
       <label class="velocity">KEY VELOCITY <input id="velocity" type="range" min="1" max="127" value="100"><output for="velocity">100</output></label>
-      <button id="midi">Connect MIDI</button><button id="panic" title="Silence all sound (Escape)">Panic <kbd>esc</kbd></button>
+      <button id="midi">Connect MIDI</button><button id="panic" title="Silence all sound with PLAY + REC (Escape)">Panic <kbd>esc</kbd></button>
     </section>
-    <p class="hint">Space: play / stop · Shift: hold ENV · Tap the screen to enlarge</p>
+    <p class="hint">Space: play / stop · R: REC in Compose, panic elsewhere · Space + R: panic · 5: B4 · Shift: hold ENV · Tap the screen to enlarge</p>
     <div id="midi-settings" hidden><label>MIDI input <select id="midi-input"><option value="">None</option></select></label><span id="midi-status" role="status"></span></div>
     <section id="map" aria-label="Control key map">
       <h2>Live key map <span id="map-mode"></span></h2>
-      <p>Hold L for Expression or Backspace for Sessions (600 ms).</p>
+      <p id="map-help">Hold 600 ms: L for Expression, Backspace for Sessions or [ for Backing mix.</p>
       <div class="groups"><div><h3>Knobs</h3><dl id="knobs"></dl></div><div><h3>Panel buttons</h3><dl id="actions"></dl></div><div><h3>Performance</h3><dl id="performance"></dl></div></div>
     </section>
     <section class="toolbar saves" aria-label="Simulator saves">
@@ -47,7 +47,7 @@
     <p class="session-note">Source-built simulator · The same C sound engine and 240 × 240 display. Saves are local to this site and browser. Download a backup before clearing site data. Changing tabs silences the instrument; nothing is sent to an FM-1.</p>
   </main>
   <footer><span>TĀLA <span class="muted">/</span> MADE FOR THE M-VAVE FM-1</span><div><a href="https://github.com/krachmaninoff/TALA-FM1">Source</a><a href="LICENSE">MPL-2.0</a><a href="fm1-base-NOTICE.txt">fm1-base</a><a href="Barlow-OFL.txt">Typeface</a></div></footer>
-  <dialog id="large-screen"><button id="close-screen" aria-label="Close enlarged screen">Close <kbd>esc</kbd></button><canvas width="240" height="240" aria-label="Enlarged live TĀLA display"></canvas><p>The instrument keeps playing. Use your keyboard or MIDI.</p></dialog>
+  <dialog id="large-screen"><button id="close-screen" aria-label="Close enlarged screen">Close</button><canvas width="240" height="240" aria-label="Enlarged live TĀLA display"></canvas><p>Use your keyboard or MIDI. Escape silences the instrument and closes this view.</p></dialog>
   <script type="module" src="app.js?v=__BUILD__"></script>
 </body>
 </html>

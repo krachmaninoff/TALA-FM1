@@ -22,6 +22,7 @@ static void box(Pixel *p, int x, int y, int w, int h, Pixel c) {
 }
 
 static int width(const char *s) { return 7*(int)strlen(s)-2; }
+static int large_width(const char *s) { return strlen(s) == 4 ? 46 : 2*width(s); }
 
 /* Lowercase vowels encode a macron over the corresponding capital. */
 static void text(Pixel *p, int x, int y, const char *s, Pixel c, int zoom) {
@@ -56,9 +57,22 @@ static void sprite(Pixel *p, Sprite s) {
 
 #include "title.h"
 
+#define JADE RGB(0x98f2d6)
+static const char *const intervals[] = {"PA","MA","NI","SA"};
+static const char *const drones[] = {"BACK OFF", "REED", "TANPURA", "REED+TAN"};
+
+static const char *transport_name(int rec) {
+    static const char *const names[] = {"STEP","PLAY","ARM","REC","DUB"};
+    return names[(unsigned)rec <= T_DUB ? rec : T_STEP];
+}
+
+static Pixel transport_color(int rec, Theme t) {
+    return rec == T_REC || rec == T_DUB ? t.alert :
+           rec == T_ARM ? t.gold : rec == T_LISTEN ? JADE : t.label;
+}
+
 static void status(Pixel *p, const TalaView *v, Theme t) {
     static const char *const modes[] = {"RIYAZ", "DRONE", "LIVE", "COMPOSE", "EXPLORE"};
-    static const char *const drones[] = {"BACK OFF", "REED", "TANPURA", "REED+TAN"};
     const char *mode = (unsigned)v->mode <= T_EXPLORE ? modes[v->mode] : "?";
     const char *voice = (unsigned)v->voice < T_VOICES ? tala_voice_name(v->voice) : "?";
     const char *drone = drones[v->drone & 3];
@@ -72,12 +86,18 @@ static void status(Pixel *p, const TalaView *v, Theme t) {
     if (v->lost) {
         box(p, 119, 2, 36, 13, t.alert);
         text(p, 124, 5, "LOST", t.ground, 1);
+    } else if (v->mode == T_COMPOSE && (v->rec == T_STEP ? !v->fx : v->lane || v->fx)) {
+        const char *state = v->full ? "FULL" : transport_name(v->rec);
+        int lit = v->full || v->rec != T_STEP;
+        if (lit) box(p,119,2,36,13,v->full ? t.alert : transport_color(v->rec,t));
+        text(p,137-width(state)/2,5,state,lit ? t.ground : t.ink,1);
     }
     if (v->uncertain) text(p, 162, 5, "POS?", t.alert, 1);
     int seq_fill = v->running || v->mode != T_COMPOSE;
     if (seq_fill && !v->uncertain) text(p, 166, 5, "SEQ:", t.label, 1);
     if (v->fill) box(p, 196, 2, 36, 13, t.gold);
     if (seq_fill || v->fill) text(p, 201, 5, "FILL", v->fill ? t.ground : t.ink, 1);
+    else if (!v->fx && !v->uncertain) text(p,161,5,v->rec == T_ARM ? "PLAY:START" : "REC:ARM",t.gold,1);
     box(p, 8, 15, 224, 11, t.panel);
     box(p, 8, 15, 59, 11, t.gold);
     text(p, 37-width(mode)/2, 17, mode, t.ground, 1);
@@ -279,8 +299,6 @@ static void stage(Pixel *p, const TalaView *v, int bol) {
 static const char *const bols[] = {"REST", "TIN", "Na", "DHIN", "DHa", "GE", "KE", "Ta"};
 static void number(char out[5], int n, int percent);
 
-#define JADE RGB(0x98f2d6)
-
 /* In rack order. The selected page and the effective signal path are
    independent: an enabled page with zero mix has an unlit window. */
 static void lamps(Pixel *p, const TalaView *v, Theme t, int x, int y) {
@@ -319,6 +337,8 @@ static void bay(Pixel *p, Theme t, int x, int w, int odd) {
     box(p,x+w/2-1,87,3,2,t.line);
     box(p,x+w/2,87,1,3,t.gold);
 }
+
+#include "timeline.h"
 
 static void desk(Pixel *p, const TalaView *v, Theme t, const TalaScore *cycle, int live) {
     int count = cycle->grid.counts, stride = 224/count;
@@ -491,7 +511,8 @@ static void score(Pixel *p, const TalaView *v, Theme t, const TalaScore *cycle) 
     int pads = (v->mode == T_LIVE && v->split) || (v->mode == T_COMPOSE && v->lane);
     int pad = pads && v->pad > 0 && v->pad <= T_TA ? v->pad : 0;
     int editor = v->mode == T_COMPOSE && !v->lane;
-    if (editor && !v->fx) desk(p,v,t,cycle,live);
+    if (editor && !v->fx && v->rec != T_STEP) timeline(p,v,t,cycle);
+    else if (editor && !v->fx) desk(p,v,t,cycle,live);
     else if (!v->fx) {
         stage(p,v,pad ? pad : hit ? v->bol : 0);
         guide(p,v,t,count,pad);
@@ -580,7 +601,8 @@ static void score(Pixel *p, const TalaView *v, Theme t, const TalaScore *cycle) 
     int shown = rolling ? v->seq_note : v->note;
     pitch(key,shown);
     int steps = v->mode == T_COMPOSE;
-    const char *hint = editor && v->fx ? "KEYS: AUDITION" : steps ? "PLAY: LOOP" : v->mode == T_DRONE_MODE ? (v->fx ? keys : "LAST KEY") :
+    const char *hint = editor && v->fx ? "KEYS: AUDITION" : steps && !v->fx && !v->running ? "HOLD EDIT:REC" :
+                       steps ? "PLAY: LOOP" : v->mode == T_DRONE_MODE ? (v->fx ? keys : "LAST KEY") :
                        v->mode == T_LIVE ? "LEAD" : rolling ? "ROLL" :
                        v->mode == T_EXPLORE ? "KEY" : "KEYS: PLAY";
     if (steps && live && v->loop_bend && v->loop_bend >= -999 && v->loop_bend <= 999) {
@@ -768,16 +790,18 @@ static void controls(Pixel *p, const TalaView *v, Theme t) {
         }
         text(p,156,27,v->mode == T_COMPOSE ? "EDIT:LANE" : "ENV+K1:BEND",t.gold,1);
     } else if (v->mode == T_DRONE_MODE) {
-        static const char *const intervals[] = {"PA","MA","NI","SA"};
         text(p,9,27,"PRESET:KEYS",t.ink,1);
-        text(p,97,27,"ARP:BACK",t.label,1);
-        text(p,169,27,"EDIT:",t.gold,1);
-        text(p,204,27,intervals[v->interval & 3],t.gold,1);
+        text(p,91,27,"HOLD ARP:MIX",t.label,1);
+        text(p,181,27,"EDIT:",t.gold,1);
+        text(p,216,27,intervals[v->interval & 3],t.gold,1);
     } else if (v->mode == T_LIVE) {
         text(p,9,27,v->split ? "F3-B3 PADS C4+ LEAD" : "FULL KEYBOARD",t.ink,1);
         text(p,v->split ? 153 : 119,27,v->split ? "SEL:FULL" : "SEL:F3-B3 PADS",t.gold,1);
     } else if (v->mode == T_COMPOSE) {
-        text(p,9,27,v->lane ? "DRUMS" : "HOLD TO EXTEND",t.ink,1);
+        const char *action = v->rec == T_ARM ? "REC:CANCEL" :
+                             v->rec == T_LISTEN ? "KEYS:AUDITION" :
+                             v->rec == T_REC || v->rec == T_DUB ? "REC:PUNCH OUT" : "HOLD TO EXTEND";
+        text(p,9,27,v->lane ? "DRUMS" : action,t.ink,1);
         text(p,116,27,v->running ? (v->lane ? "EDIT:MELODY" : "EDIT:DRUMS") :
              (v->lane ? "EDIT/SEQ:MELODY" : "EDIT/SEQ:DRUMS"),t.gold,1);
     } else if (v->mode == T_EXPLORE) {

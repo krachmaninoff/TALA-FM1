@@ -122,16 +122,119 @@ static void pair_rows(Pixel *p, const TalaView *v, const TalaMenu *m, Theme t) {
     }
 }
 
+static void knob_row(Pixel *p, Theme t, int i, Pixel accent, const char *label,
+                     const char *value, int meter, int pan) {
+    int y = 47+32*i, zoom = strlen(value) <= 6 ? 2 : 1;
+    char knob[] = {'K','1'+i,0};
+    box(p,8,y,224,30,t.panel);
+    box(p,13,y+7,24,16,accent);
+    text(p,19,y+12,knob,t.ground,1);
+    text(p,pan ? 95-width(label)/2 : 45,y+(meter < 0 ? 12 : 5),label,t.ink,1);
+    int w = zoom == 2 ? large_width(value) : width(value);
+    text(p,226-w,y+(zoom == 2 ? 8 : 12),value,accent,zoom);
+    if (meter < 0) return;
+    box(p,45,y+18,101,5,t.ground);
+    if (pan) {
+        text(p,45,y+5,"L",t.label,1);
+        text(p,141,y+5,"R",t.label,1);
+        box(p,95,y+16,1,9,t.label);
+        box(p,45+(meter < 50 ? meter : 50),y+19,meter < 50 ? 50-meter : meter-50,3,accent);
+    } else box(p,45,y+19,meter,3,accent);
+    box(p,44+meter,y+17,3,7,t.ink);
+}
+
+static void backing_page(Pixel *p, const TalaView *v, int page, Theme t) {
+    static const char *const labels[][4] = {
+        {"TANPURA LEVEL","REED LEVEL","TANPURA PAN","REED PAN"},
+        {"SPEED","JAWARI","DECAY","HUMAN"},
+        {"BELLOWS SPEED","DEPTH","BEATING","BRIGHTNESS"}
+    };
+    text(p,10,33,"SELECT:PAGE",t.label,1);
+    for (int i = 0; i < 3; ++i) box(p,102+i*13,35,10,3,page == i ? t.gold : t.line);
+    const char *source = drones[v->drone & 3];
+    text(p,229-width(source)-28,33,"ARP:",t.label,1);
+    text(p,229-width(source),33,source,JADE,1);
+    for (int i = 0; i < 4; ++i) {
+        int n = v->backing[page][i], speed = page == 1 && !i;
+        int pan = !page && i >= 2;
+        char value[5];
+        number(value,n,1);
+        knob_row(p,t,i,i < 2 ? t.gold : JADE,labels[page][i],
+                 value,level(speed ? (n-50)*100/150 : n),pan);
+    }
+    box(p,8,181,224,35,RGB(0x302038));
+    box(p,111,186,1,25,t.line);
+    text(p,14,187,"EDIT:INTERVAL",t.label,1);
+    text(p,14,200,intervals[v->interval & 3],t.gold,1);
+    text(p,120,187,"ALGO:TUNE",t.label,1);
+    int cents = v->tuning;
+    char n[5];
+    number(n,cents < 0 ? -cents : cents,0);
+    text(p,120,200,cents < 0 ? "-" : "+",JADE,1);
+    text(p,127,200,n,JADE,1);
+    text(p,153,200,"CENTS",t.ink,1);
+
+    /* No decimal point in the panel alphabet. Draw the dot explicitly. */
+    int hz = v->sa_mhz/1000, mhz = v->sa_mhz%1000;
+    char frac[] = {'0'+mhz/100,'0'+mhz/10%10,'0'+mhz%10,0};
+    number(n,hz,0);
+    text(p,10,224,"SA",t.label,1);
+    text(p,31,224,n,t.ink,1);
+    box(p,34+width(n),229,2,2,t.ink);
+    text(p,39+width(n),224,frac,t.ink,1);
+    text(p,85,224,"HZ",t.label,1);
+    text(p,168,224,"HOME:EXIT",t.ink,1);
+}
+
+static void record_page(Pixel *p, const TalaView *v, const TalaMenu *m, Theme t) {
+    const char *lead = v->leadin == 2 ? "CYCLE" : v->leadin == 1 ? "4 BEATS" : "OFF";
+    text(p,10,33,"COMPOSE",t.label,1);
+    text(p,67,33,transport_name(v->rec),transport_color(v->rec,t),1);
+    if (v->full) text(p,202,33,"FULL",t.alert,1);
+    knob_row(p,t,0,t.gold,"GRID",grid_name(v->grid),-1,0);
+    knob_row(p,t,1,t.gold,"COUNT IN",lead,-1,0);
+    knob_row(p,t,2,JADE,"LOOP VOICE",loop_name(v->loop_voice),-1,0);
+    knob_row(p,t,3,t.alert,"ERASE",m->slot ? "DRUM EDITS" : "MELODY",-1,0);
+    const char *action = "SEL X2 TO ERASE";
+    Pixel color = t.panel;
+    if (m->message == 8) {
+        action = "BUSY";
+        color = t.alert;
+    } else if (m->message == 4 || v->running) {
+        action = "STOP FIRST";
+        color = t.alert;
+    } else if (m->message == 9) {
+        action = "ERASED";
+        color = JADE;
+    } else if (m->confirm == 3) {
+        action = m->slot ? "SEL AGAIN: ERASE DRUM EDITS" : "SEL AGAIN: ERASE MELODY";
+        color = t.alert;
+    }
+    box(p,8,183,224,27,color);
+    text(p,120-width(action)/2,193,action,color == t.panel ? t.ink : t.ground,1);
+    text(p,10,224,"AFTER EXIT SAVE:UNDO",t.gold,1);
+    text(p,168,224,"HOME:EXIT",t.ink,1);
+}
+
 void tala_menu_draw(uint16_t *pixels, const TalaView *v, const TalaMenu *m) {
-    static const char *const titles[] = {"EXPRESSION","SESSIONS","FAVORITES","FACTORY"};
+    static const char *const titles[] = {"EXPRESSION","SESSIONS","FAVORITES","FACTORY",
+                                          "MIX","TANPURA","SHRUTI","RECORD"};
     static const char *const messages[] = {"","SAVED","FAILED","EMPTY SLOT","STOP FIRST",
                                            "PINNED: SAVE SESSION","LOADED","RELEASE KEYS FIRST","BUSY"};
-    if (!m || m->page < 1 || m->page > 4) {
+    if (!m || m->page < 1 || m->page > 8 || (m->page == 8 && v->mode != T_COMPOSE)) {
         tala_draw(pixels,v);
         return;
     }
     Theme t = palette;
     page_heading(pixels,titles[m->page-1],t);
+    if (m->page == 8) {
+        record_page(pixels,v,m,t);
+        return;
+    }
+    if (m->page >= 5) {
+        backing_page(pixels,v,m->page-5,t);
+        return;
+    }
     if (m->page == 1) {
         expression_page(pixels,v,t);
         return;

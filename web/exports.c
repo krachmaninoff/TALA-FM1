@@ -28,6 +28,22 @@ __attribute__((used, visibility("default"))) int web_value(unsigned field)
     case 22: return v->rate;
     case 23: return v->glide;
     case 24: return v->velocity;
-    default: return -1;
+    case 25: return v->rec;
+    case 26: return v->grid;
+    case 27: return v->leadin;
+    case 28: return v->remaining;
+    case 29: return v->tick;
+    case 30: return v->loop_voice;
+    case 31: return v->full;
+    case 32: return v->live_count;
+    case 33: return v->interval;
+    case 34: return v->tuning;
+    case 35: return v->sa_mhz;
+    case 48: return tala_menu.confirm;
+    case 49: return v->undo;
+    default:
+        /* 36..47: mix, tanpura, reed in K1..K4 order. */
+        if (field>=36 && field<48) return v->backing[(field-36)/4][field%4];
+        return -1;
     }
 }

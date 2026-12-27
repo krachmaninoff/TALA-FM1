@@ -1,12 +1,27 @@
 #ifndef TALA_H
 #define TALA_H
 #include <stdint.h>
+#ifndef TALA_VERSION
+#define TALA_VERSION "v1.2"
+#endif
 /* Host instrument ABI, single owner, one instance. All timestamps in us. */
 enum { T_PLAY, T_HOME, T_PANIC, T_ACK, T_FX, T_SOURCE, T_DRONE,
        T_K1, T_K2, T_K3, T_K4, T_VOICE, T_MODE, T_MOTION, T_FILL,
        T_OCTAVE, T_SCALE, T_SCALE_BANK, T_DISMISS, T_BEND, T_UNDO,
        T_ARTICULATION, T_ORNAMENT, T_DEPTH, T_RATE, T_GLIDE, T_VELOCITY,
-       T_PIN, T_RECALL, T_AUDITION };
+       T_PIN, T_RECALL, T_AUDITION, T_RECORD, T_GRID, T_LEADIN, T_LOOPVOICE,
+       T_ERASE, T_TUNE, T_MIX1, T_MIX2, T_MIX3, T_MIX4, T_TAN1, T_TAN2,
+       T_TAN3, T_TAN4, T_REED1, T_REED2, T_REED3, T_REED4, T_INTERVAL };
+enum { T_STEP, T_LISTEN, T_ARM, T_REC, T_DUB };
+#define T_LIVE_MAX 96
+#define T_CURVE_MAX 96
+typedef struct { uint16_t at,len; uint8_t pitch,vel,voice; } TalaEvent;
+typedef struct { uint16_t at; int16_t cents; } TalaBend;
+typedef struct {
+    uint8_t n,bends,voice; /* voice: 0 follows PRESET; 1..13 override for playback */
+    TalaEvent events[T_LIVE_MAX];
+    TalaBend curve[T_CURVE_MAX];
+} TalaTake;
 #define T_SESSION_SIZE 18432
 #define T_NAME_LEN 12
 enum { T_TITLE_MS=4600 };
@@ -33,6 +48,12 @@ typedef struct {
     int bent, loop_bend; /* recorded bend cell mask and playback cents */
     uint8_t articulation,ornament,depth,rate,glide,velocity;
     uint8_t fav_scale[4],fav_pattern[4];
+    uint8_t backing[3][4]; /* mix levels/pans, tanpura, reed; percent, except tanpura speed 50..200 */
+    int tuning,sa_mhz; /* cents, actual Sa in millihertz */
+    int rec,grid,leadin,remaining,tick,loop_voice,full;
+    uint8_t live_count;
+    TalaEvent live[T_LIVE_MAX];
+    uint8_t ribbon[96]; /* shared bend trace, neutral=0, otherwise 1..100 */
 } TalaView;
 typedef struct {
     int page,slot,pos,confirm,message;
