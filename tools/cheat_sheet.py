@@ -604,7 +604,7 @@ def ensemble(s):
     y += 14
     s.screen('stage',M+3,y+3,125)
     top = s.section(x,y,w,'Live stage  /  Your first duet','SEL PASSES THE LEAD')
-    end = s.para(x,top,w,'Stay in Lobby. Play on <b>YOUR TURN</b>, then <b>LISTEN</b>. Two tabla strokes cue the next player to <b>ANSWER</b>. In Complete, trade halfway through each cycle.',11.2)
+    end = s.para(x,top,w,'Play on <b>YOUR TURN</b> or <b>ANSWER</b>. <b>LISTEN</b> mutes keys, pads and MIDI notes. Press again on your turn. Choose <b>Free</b> to play together.',11.2)
     end = s.para(x,end+4,w,'<b>Signals:</b> tap SEQ for FILL. Hold SEQ, SELECT Fill, Break, Return, Solo, Swap or End (host only). K1 targets Solo/Swap. SEL sends.',11.2)
     end = s.para(x,end+4,w,'<b>Sections:</b> SELECT A–D. K1 picks a local pattern of matching length. SAVE maps it. Host SEL cues it.',11.2)
 

@@ -90,9 +90,11 @@ Open `http://127.0.0.1:8765/rehearsal.html` after the [browser build](#browser-b
 
 ### Ensemble controls
 
-<img src="docs/stage.png" alt="Live Ensemble stage with lead, next player, tabla and drone assignments" width="240"> <img src="docs/signals.png" alt="Signals: a fill queued for cycle two" width="240">
+<img src="docs/stage.png" alt="P2 listening with keys muted until the next turn" width="240"> <img src="docs/signals.png" alt="Signals: a fill queued for cycle two" width="240">
 
-**Your first duet:** choose different voices before joining, for example bansuri on the host and sitar on P2. Start in Riyaz with Rupak. Stay in Lobby after **STARTING TOGETHER**: the live stage opens automatically. Play a short call on **YOUR TURN**. Count **3 + 2 + 2**; two light tabla strokes signal the handoff. On **ANSWER**, repeat the rhythm with a different ending. The other player sees **LISTEN**. You can play at any time. Both FM-1s need audible outputs: the link carries timing and phrases, not live audio.
+**Your first duet:** choose different voices before joining, for example bansuri on the host and sitar on P2. Start in Riyaz with Rupak. Stay in Lobby after **STARTING TOGETHER**: the live stage opens automatically. Play a short call on **YOUR TURN**. Count **3 + 2 + 2**. On **ANSWER**, repeat the rhythm with a different ending. The lead changes on sam without adding drum strokes. Only an explicit FILL cue changes the last two counts.
+
+**LISTEN** releases held notes and blocks new keys, pads and incoming MIDI notes. Press a key again when your turn starts. The assigned tabla and drone keep playing. Both FM-1s need audible outputs: the link carries timing and phrases, not live audio. To play together at any time, the host selects **Free** on Practice and presses **SEL**.
 
 **Change the roles:** the host opens Circle with EDIT. Assign K1 tabla to P2, leave K2 drone on HOST, then press SEL. Turn on the host drone with ARP on the instrument. Hold GLO to return to the stage. Tap SEL on stage to pass the next full turn, or SEQ to cue a fill. For a faster exchange, choose Complete on Practice and press SEL. The lead changes halfway through each cycle.
 
