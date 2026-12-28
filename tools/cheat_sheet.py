@@ -581,10 +581,10 @@ def ensemble(s):
     assert end < 173
 
     x, w = M+145, CW-145
-    y = s.section(M,190,CW,'Lobby  /  Hold GLO for 0.6 s','FM-1 WI-FI REQUIRES THE OPTIONAL EXPERIMENTAL --ensemble BUILD')
+    y = s.section(M,190,CW,'Wi-Fi mode  /  Lobby','FM-1   /   TAP GLO FOR INT   /   HOLD GLO FOR 0.6 S')
     s.screen('lobby', M+3, y+3, 125)
     end = s.rows(x, y, w, [
-        ('Connect', 'Stop on <b>INT</b>, disarm REC. SELECT <b>HOST</b> or <b>JOIN</b>, tap SEL. Host: hold ARP for the four-character code.'),
+        ('Connect', 'Stop on <b>INT</b> and disarm REC on both units. SELECT <b>HOST</b> or <b>JOIN</b>, tap SEL. Host: hold ARP for the four-character code.'),
         ('Guest', 'SELECT the network, tap SEL. Set one character per knob, <b>K1–K4</b> from left to right. Tap <b>SEL once</b> to join.'),
         ('Host', 'Select <b>ASK</b> and tap <b>SEL</b> to approve. To remove a guest, select their seat and tap ENV twice.'),
         ('PLAY', 'Guest: tap once. Host: wait for <b>READY TO START</b>, then tap PLAY. Tap again to queue <b>END</b>. <b>On an active guest, PLAY leaves.</b>'),
@@ -672,7 +672,7 @@ def verify_and_preview(output, review, bounds):
             (4, ('ARM', 'DUB', 'pitch, patch and onset', 'whole pass', '1/8T', '24 PPQN',
                  '96 live notes', '96 bend points', 'Loop voice', 'SEL twice')),
             (6, ('Panel velocity', 'Fixed 100', 'Expression')),
-            (7, ('Ensemble', 'No audio streaming', '2-player rehearsal', '--ensemble', 'Lobby', 'Circle',
+            (7, ('Ensemble', 'No audio streaming', '2-player rehearsal', 'Wi-Fi mode', 'four-character code', 'READY TO START', 'Lobby', 'Circle',
                  'GUIDE', 'Practice', 'Signals', 'Sections', 'Phrases', 'MEMORY ONLY', 'active guest, PLAY leaves',
                  'stopped Compose', 'KEEP', 'LAYER', 'SEL twice')),
         ]:
