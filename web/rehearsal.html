@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#211522">
+  <title>TĀLA v1.3 · Two-player rehearsal</title>
+  <link rel="icon" href="title.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="rehearsal.css">
+</head>
+<body class="rehearsal">
+  <header class="masthead">
+    <a href="index.html"><img src="logo.png" alt="TĀLA" width="118" height="44"></a>
+    <h1>Two-player rehearsal <small>v1.3</small></h1>
+    <a href="index.html">Single player</a>
+    <button id="enable" class="primary" disabled>Enable both players</button>
+  </header>
+  <p id="instructions" role="status">Enable sound, then follow the numbered buttons to pair and play.</p>
+  <main>
+    <section aria-label="Player A">
+      <header><button class="focus" aria-pressed="true">A · Host</button><span class="link-state">Sound off</span></header>
+      <fieldset disabled aria-label="Host shortcuts">
+        <button data-action="1">1 · Host</button>
+        <button data-action="3">3 · Confirm</button>
+        <button data-action="5">5 · Play / stop</button>
+        <button data-action="6">Leave</button>
+      </fieldset>
+      <iframe inert id="player-a" title="Player A instrument" src="index.html?rehearsal=A"></iframe>
+    </section>
+    <section aria-label="Player B">
+      <header><button class="focus" aria-pressed="false">B · Guest</button><span class="link-state">Sound off</span></header>
+      <fieldset disabled aria-label="Guest shortcuts">
+        <button data-action="2">2 · Join</button>
+        <button data-action="4">4 · Ready</button>
+        <button data-action="6">Leave</button>
+      </fieldset>
+      <iframe inert id="player-b" title="Player B instrument" src="index.html?rehearsal=B"></iframe>
+    </section>
+  </main>
+  <footer>Local simulation only · Separate saves and 44.1 kHz audio engines · No Wi-Fi or MIDI. Hiding this tab sends panic to both players.</footer>
+  <template id="shortcuts">
+    <span class="tools">
+      <button data-action="7">Menu</button><button data-action="8">Next page</button><button data-action="9">Home</button>
+      <button data-action="10">Fill</button><button data-action="11">Share…</button><button data-action="12">Audition inbox</button>
+    </span>
+  </template>
+  <script type="module" src="rehearsal.js"></script>
+</body>
+</html>
