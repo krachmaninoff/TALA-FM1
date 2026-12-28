@@ -1,11 +1,12 @@
 /* zig cc -std=c99 -O1 -g0 -Wall -Wextra -Werror -pedantic -fsanitize=undefined
    -fno-sanitize-recover=all -Isrc tests/room.c src/room.c src/catalog.c -o build/<unique>.exe
-   Returns the failing source line, zero on success. */
+   Print the failing line and return a nonzero status even on 8-bit exit codes. */
 #include "room.h"
 #include "catalog.h"
+#include <stdio.h>
 #include <string.h>
 
-#define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"room.c:%d: %s\n",__LINE__,#x); return 1; } } while (0)
 static Room node[5];
 static BandPlaying audio[5];
 static const BandScore rupak={90,0,48,3,-12,BAND_TRADE,1,1,0,0};

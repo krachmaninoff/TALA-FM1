@@ -37,6 +37,10 @@ jobs:
           printf '::error title=FM-1 build::%s\n' "${detail//$'\n'/%0A}"
           exit 1
         fi
+        # Publish only the Wi-Fi package tested on the FM-1 for v1.3.
+        if [[ $GITHUB_REF == refs/tags/v1.3 || $GITHUB_REF == refs/heads/release/1.3 ]]; then
+          echo 'c74f90c747ad1b5dcfa31124c80269b146d64b2870d1fd5cec9281e03aa3d07c  build/release/TALA-1.3.0.fwsc' | sha256sum --check
+        fi
       test: |
         set -e
         flags=(-std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all
