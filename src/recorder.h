@@ -254,7 +254,9 @@ static void take_control(int action,int d)
         break;
     case T_GRID: v->grid=rotate(v->grid,d,5); break;
     case T_LEADIN: v->leadin=rotate(v->leadin,d,3); break;
-    case T_LOOPVOICE: v->loop_voice=t->voice=rotate(t->voice,d,T_VOICES+1); break;
+    case T_LOOPVOICE:
+        ++v->phrase_revision;
+        v->loop_voice=t->voice=rotate(t->voice,d,T_VOICES+1); break;
     case T_ERASE:
         if (v->running || (d!=1 && d!=2)) return;
         take_stop();finish_write();remember();

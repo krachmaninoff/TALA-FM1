@@ -2,9 +2,26 @@
 #include "ensemble.h"
 #include "catalog.h"
 #include "transport.h"
+#include "tala_atomic.h"
 #include <limits.h>
 #include <math.h>
 #include <string.h>
+
+#ifdef TALA_PI32_SINGLE_CORE
+/* The freestanding Pi32 runtime supplies memcpy, but not the overlapping
+   copy emitted for some optimized phrase transfers. */
+void *memmove(void *dst,const void *src,size_t bytes)
+{
+    volatile uint8_t *d=dst;
+    const uint8_t *p=src;
+    if ((uintptr_t)d<(uintptr_t)p) {
+        for (size_t i=0;i<bytes;i++) d[i]=p[i];
+    } else if (d!=p) {
+        while (bytes) {--bytes;d[bytes]=p[bytes];}
+    }
+    return dst;
+}
+#endif
 
 enum { PANEL=32, HELD=32, SEQUENCE_ID=33*128 };
 enum { CHORD=3 };
@@ -56,6 +73,12 @@ static void take_release(void);
 static void take_finish(void);
 static void take_reset(void);
 static void take_input(int ch,int key,int pitch,int vel);
+static void group_reset(void);
+static void group_cancel(void);
+static int group_drone(void);
+static int group_playing(void);
+static int group_block(int action);
+static void group_input(int ch,int key,int pitch,int vel);
 
 static int step(int base, int delta, int lo, int hi)
 {
@@ -76,7 +99,7 @@ static void config(void)
     ens_drone(s.v.backing,s.v.tuning);
     s.v.sa_mhz=(int)(1000.f*hz(s.v.sa)*exp2f(s.v.tuning/1200.f)+.5f);
     ens_expression(s.v.ornament,s.v.depth,s.v.rate,s.v.articulation==2?s.v.glide:0);
-    ens_settings(hz(s.v.sa),s.v.drone,s.v.mix,s.v.mode==T_EXPLORE);
+    ens_settings(hz(s.v.sa),group_drone(),s.v.mix,s.v.mode==T_EXPLORE);
     ens_backing(s.v.latch_level,s.v.bed_level,s.v.loop_speed,s.v.interval);
 }
 
@@ -103,6 +126,7 @@ static void refresh_line(void)
 
 static void choose(int index)
 {
+    ++s.v.phrase_revision;
     take_stop();
     finish_write();
     s.v.pattern=index;
@@ -149,6 +173,7 @@ static void stop(void)
 
 void tala_panic(void)
 {
+    group_cancel();
     s.v.title=0;
     s.v.bend=s.v.latch_count=s.v.latch_mask=s.v.pad=0;
     s.v.pending=0;
@@ -166,6 +191,7 @@ void tala_panic(void)
 
 void tala_init(unsigned num,unsigned den)
 {
+    group_reset();
     memset(&s,0,sizeof s);
     memset(curves,0,sizeof curves);
     memset(takes,0,sizeof takes);
@@ -230,6 +256,7 @@ static void select_voice(int voice)
 static void remember(void)
 {
     TalaView *v=&s.v;
+    ++v->phrase_revision;
     s.previous=(LastEdit){v->muted,v->lane,s.lines[v->pattern]};
     curves[T_PATTERNS]=curves[v->pattern];
     takes[T_PATTERNS]=takes[v->pattern];
@@ -369,11 +396,13 @@ static void held_time(unsigned frames)
 }
 
 #include "recorder.h"
+#include "group.h"
 
 static void undo(void)
 {
     TalaView *v=&s.v;
     if (!v->undo || v->mode!=T_COMPOSE) return;
+    ++v->phrase_revision;
     take_stop();
     release_sequence();
     takes[v->pattern]=takes[T_PATTERNS];
@@ -399,7 +428,7 @@ static void pull(int down)
 void tala_control(int action,int d)
 {
     TalaView *v=&s.v;
-    if (!d || (unsigned)action>T_INTERVAL) return;
+    if (!d || (unsigned)action>T_INTERVAL || group_block(action)) return;
     v->title=0;
     v->focus=action;
     s.focus_frame=s.frames;
@@ -534,6 +563,7 @@ void tala_control(int action,int d)
 static void remove_note(unsigned i)
 {
     Down n=s.down[i];
+    if (group_playing()) group_input(n.channel,n.key,n.pitch,0);
     if (s.v.mode==T_COMPOSE) take_input(n.channel,n.key,n.pitch,0);
     ens_release(n.channel*128+n.key);
     --s.held;
@@ -580,6 +610,7 @@ static void note(int ch,int key,int vel)
     s.down[s.held++]=(Down){ch,key,0,pitch,vel};
     s.v.note=pitch;
     s.last_note=s.frames;
+    if (group_playing()) group_input(ch,key,pitch,vel);
     if (ch==PANEL && s.v.mode==T_EXPLORE && s.v.running) return;
     if (last>=0) {
         int old=PANEL*128+s.down[last].key;
@@ -706,7 +737,7 @@ static void clock_edge(uint64_t pulse)
     s.last_sub=sub;
     int quarter=v->fill && (sub==6 || sub==18);
     int resume=v->mode==T_COMPOSE && !v->beat;
-    if (sub && sub!=12 && !quarter && v->mode!=T_COMPOSE) return;
+    if (sub && sub!=12 && !quarter && v->mode!=T_COMPOSE && !group_playing()) return;
     int beat=(int)(relative/24%v->count);
     uint64_t cycle=s.rounds+relative/(24*v->count);
     if (!beat && !sub && relative) {
@@ -718,6 +749,11 @@ static void clock_edge(uint64_t pulse)
             s.origin=pulse;
             s.rounds=cycle;
         }
+    }
+    if (group_playing()) {
+        if (!beat && !sub && !group_sam((uint32_t)cycle+1,pulse)) return;
+        group_tick(beat*24+sub);
+        quarter=v->fill && (sub==6 || sub==18);
     }
     const TalaScore *score=&tala_scores[v->pattern];
     if (v->mode==T_COMPOSE) take_clock(beat*24+sub);
@@ -749,6 +785,7 @@ static void clock_edge(uint64_t pulse)
     v->beat=beat+1; v->group=group+1;
     v->cycle=(int)(cycle%INT_MAX)+1;
     v->bol=(v->muted & (1<<beat)) ? T_REST : stroke;
+    if (group_playing() && !group_drum(beat,sub)) v->bol=T_REST;
     if (v->bol!=T_REST) {
         float velocity=score->velocity[beat]*(quarter ? (sub==18 && last ? .88f : .58f) : sub ? .69f : 1.f)/127.f;
         ens_hit(v->bol,velocity);
@@ -768,6 +805,7 @@ void tala_midi(int port,int status,int a,int b,uint32_t us)
     int ch=port*16+(status&15);
     if (status==0xff) { tala_panic(); return; }
     if (status>=0xf0) {
+        if (group_linked()) return;
         if (port+1!=s.v.external) return;
         Follower *f=&s.follower;
         tala_poll(us);
@@ -831,10 +869,21 @@ static int32_t q23(float x)
 
 void tala_render(int32_t *lr,unsigned frames,unsigned master_q12)
 {
+    group_consume();
     float target=master_q12>4096 ? 1 : master_q12/4096.f;
     while (frames) {
-        unsigned n=frames>256 ? 256 : frames,at=n;
-        if (s.v.running && !s.v.external) master_block(&s.master,n,&at);
+        unsigned n=group_block_length(frames>256 ? 256 : frames),at=n;
+        if (s.v.running && !s.v.external) {
+            /* A tempo cue may land inside this buffer. Only advance through
+               its first sample at the old rate; recompute the tail after sam. */
+            if (group_playing() && band.current.plan.cue &&
+                band.current.plan.next.bpm!=s.v.bpm) {
+                Master probe=s.master;
+                unsigned edge;
+                if (master_block(&probe,n,&edge)>0) n=at=edge+1;
+            }
+            master_block(&s.master,n,&at);
+        }
         for (unsigned i=0;i<n;i++,s.frames++) {
             if (i==at) {held_time(i);clock_edge(s.master.next-1);}
             float l,r;
@@ -847,6 +896,7 @@ void tala_render(int32_t *lr,unsigned frames,unsigned master_q12)
             *lr++=q23(l); *lr++=q23(r);
         }
         held_time(at==n?n:n-at);
+        group_slew(n);
         frames-=n;
     }
 }
@@ -894,11 +944,12 @@ void tala_view(TalaView *v)
         v->audible_voice=-1;
         v->audible_drums=v->audible_bed=0;
     }
+    v->band.bed_on=v->band.run && v->audible_bed!=0;
 }
 
 #include "session.h"
 
-int tala_can_save(void) { return !s.held && !s.v.running && !s.v.writing; }
+int tala_can_save(void) { return !group_linked() && !s.held && !s.v.running && !s.v.writing; }
 
 void tala_resume_silent(void)
 {
