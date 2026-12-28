@@ -31,7 +31,7 @@ jobs:
         git -C build/fm1-base submodule update --init bsp
         git clone --no-checkout https://github.com/jvitkauskas/m-flasher.git build/m-flasher
         git -C build/m-flasher checkout --detach 018e3de02f7395f576a5b49f183102e045d09535
-        if ! python3 -u tools/device.py "${args[@]}" 2>&1 | tee build/device.log; then
+        if ! python3 -u tools/device.py --ensemble "${args[@]}" 2>&1 | tee build/device.log; then
           detail=$(tail -n 30 build/device.log)
           detail=${detail//%/%25}
           printf '::error title=FM-1 build::%s\n' "${detail//$'\n'/%0A}"
@@ -39,18 +39,21 @@ jobs:
         fi
       test: |
         set -e
-        cc -std=c99 -fsanitize=undefined -fno-sanitize-recover=all -Ibuild -Ibuild/fm1-base/lib -Ibuild/fm1-base/include tests/panel.c -o build/panel
-        build/panel
-        cc -std=c11 -Ibuild/fm1-base/include tests/bank.c -o build/bank
-        build/bank
-        cc -std=c11 -O2 -Isrc tests/expression.c -lm -o build/expression
-        build/expression
-        cc -std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all -Isrc tests/session.c src/catalog.c src/ensemble.c src/transport.c -lm -o build/session
-        build/session
-        for suite in gestures drone recorder; do
-          sources=()
-          if [[ $suite == recorder ]]; then sources=(src/catalog.c src/ensemble.c src/transport.c); fi
-          cc -std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all -Isrc "tests/$suite.c" "${sources[@]}" -lm -o "build/$suite"
+        flags=(-std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover=all
+               -Isrc -Ibuild -Ibuild/fm1-base/lib -Ibuild/fm1-base/include)
+        core=(src/catalog.c src/transport.c src/ensemble.c)
+        room=(src/catalog.c src/room.c)
+        for suite in panel bank expression gestures drone session recorder group conductor room exchange radio radio_web radio_off; do
+          extra=()
+          case "$suite" in
+            session|recorder|group) extra=("${core[@]}") ;;
+            conductor|room) extra=("${room[@]}") ;;
+            exchange) extra=("${room[@]}" src/exchange.c) ;;
+            radio_web) extra=(-DPLAT_WEB) ;;
+            radio_off) extra=(-DTEST_NO_RADIO) ;;
+          esac
+          echo "Host: $suite"
+          cc "${flags[@]}" "tests/${suite%%_*}.c" "${extra[@]}" -lm -o "build/$suite"
           "build/$suite"
         done
         python3 tools/check_mflasher.py --self-test
