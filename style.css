@@ -7,6 +7,7 @@ button,input,select{font:inherit;accent-color:var(--gold)}
 button,select,kbd{border:1px solid var(--rule);border-radius:5px;background:var(--plum);color:var(--ink);padding:7px 14px}
 button{cursor:pointer}button:hover{border-color:var(--gold)}
 a{color:inherit;text-decoration:none}a:hover,nav span{color:var(--gold)}
+.duet{color:var(--mint);font-weight:bold}
 :focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 .masthead,nav,.toolbar,footer,footer div,.instrument-top,.instrument-bottom,.velocity,#engine-status{display:flex;align-items:center;gap:18px}
 .masthead{padding:18px 0;gap:32px}h1{margin:0}h1 img{display:block;max-width:100%;height:auto;image-rendering:pixelated}
@@ -72,3 +73,15 @@ dialog{width:min(560px,92vw);background:var(--bg);color:var(--ink);border:1px so
   .toolbar{gap:8px}.toolbar button{font-size:14px;padding:6px 9px}.velocity{width:100%}.velocity input{flex:1}
   .groups{grid-template-columns:1fr;gap:16px}.hint{margin-bottom:14px}footer{font-size:12px}
 }
+.embedded{width:100%;display:flow-root}
+.embedded :is(.masthead,footer,.saves,.session-note,.hint,.keyboard-hint,#midi,.instrument-bottom>span:last-child){display:none}
+.embedded .device{width:100%;margin:0}
+.embedded .toolbar{margin:8px 0;flex-wrap:nowrap;justify-content:space-between}
+.embedded .velocity{width:auto;flex:1;max-width:320px}
+.embedded #map h2{font-size:20px}
+.embedded #map p{margin-bottom:10px}
+.embedded h3{font-size:15px;padding:4px 7px}
+.embedded dl{grid-template-columns:56px 1fr;font-size:14px}
+.embedded :is(dt,dd){min-height:26px;padding:2px 3px}
+.embedded .groups{gap:10px}
+@media(min-width:570px){.embedded .groups{grid-template-columns:1fr 1fr}.embedded .groups div:first-child{grid-column:1/-1}.embedded #knobs{grid-template-columns:64px 1fr 64px 1fr}}

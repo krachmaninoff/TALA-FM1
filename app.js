@@ -1,12 +1,19 @@
 import { simulatorSaves, maxFileSize } from './saves.js';
 
 const $ = (s) => document.querySelector(s);
-const saves=simulatorSaves(message=>$('#storage-error').textContent=message);
+const side=new URLSearchParams(location.search).get('rehearsal');
+const player=window.parent!==window && (side==='A'||side==='B')?side:'';
+if(player){
+  document.body.classList.add('embedded');
+  $('#engine-status').lastChild.textContent=' SOUND OFF';
+  $('#large-screen p').textContent='Escape silences this player, leaves the room and closes this view.';
+}
+const saves=simulatorSaves(message=>$('#storage-error').textContent=message,player);
 const fileStatus=$('#file-status'), backupFile=$('#backup-file');
 $('#download').addEventListener('click',()=>{
   try{
     const link=document.createElement('a');
-    link.download='tala-simulator.json';
+    link.download=player?`tala-player-${player}.json`:'tala-simulator.json';
     link.href=URL.createObjectURL(new Blob([saves.backup()],{type:'application/json'}));
     setTimeout(()=>URL.revokeObjectURL(link.href),60000);
     link.click();
@@ -21,7 +28,7 @@ backupFile.addEventListener('change',async()=>{
   try{
     if(file.size>maxFileSize)throw Error('Backup file is too large.');
     const ok=saves.restore(await file.text(),count=>confirm(
-      `Replace ALL simulator saves on this site with ${count} saved objects from this file? Empty slots will be cleared. The page will reload and unsaved edits will be lost.`));
+      `Replace all ${player?'Player '+player:'standalone'} simulator saves with ${count} saved objects from this file? Empty slots will be cleared. The page will reload and unsaved edits will be lost.`));
     fileStatus.textContent=ok?'Restored. Reloading…':'Restore cancelled.';
     if(ok)location.reload();
   }catch(e){fileStatus.textContent=`Restore failed: ${e.message}`;}
@@ -36,7 +43,7 @@ const codes = ['KeyZ','KeyS','KeyX','KeyD','KeyC','KeyF','KeyV','KeyB','KeyH','K
 const PLAY=10, REC=11, panicMask=(1<<PLAY)|(1<<REC);
 const keyElements = [], buttonElements = [], owners = new Map(), buttonOwners = new Map();
 let ctx, node, ready = false, loading = false, frameCount = 0, selectedMIDI;
-let master = 2200, currentState = [], buttonMask = 0;
+let master = player?1500:2200, currentState = [], buttonMask = 0;
 const canvas = $('#screen'), graphics = [canvas, $('#large-screen canvas')].map((c) => c.getContext('2d'));
 const pixels = new ImageData(240, 240);
 const pending=[];
@@ -78,6 +85,9 @@ function noteOff(key, owner) {
 function showButton(bit,down) {
   buttonElements[bit].classList.toggle('held',down);
   buttonElements[bit].setAttribute('aria-pressed',String(down));
+}
+function approveShare(){
+  return confirm('Share this phrase with the other player in this local rehearsal?');
 }
 function buttonOn(bit,owner) {
   if (paused) return;
@@ -184,15 +194,49 @@ function mapRows(id,rows) {
     list.append(term,desc);
   }
 }
-const overlays=['','Expression','Sessions','Favorites','Factory','Backing mix','Tanpura','Reed','Record settings'];
+const overlays=['','Expression','Sessions','Favorites','Factory','Backing mix','Tanpura','Reed','Record settings',
+  'Lobby','Circle','Signals','Phrases','Practice','Sections'];
 const grids=['Off','1/4','1/8','1/16','1/8T'], countIns=['None','Four clicks','One cycle'];
 const loopVoices=['Auto · played voice','Harmonium','Bansuri','Sitar','Vowel','Pad','Sarod','Santoor','Veena','Sarangi','Shehnai','Ravanhatta','Dotara','Jaltarang'];
-const initialState=()=>Array(50).fill(0);
+const initialState=()=>Array(108).fill(0);
+const seatName=n=>['Host','P2','P3','P4','P5'][n]||'Off';
+const onOff=n=>n?'On':'Off';
+const signals=['—','Fill','Break','Return','Solo','Swap','End','Section','Set','Join'];
+const phraseActions=['—','Listen','Answer','Keep','Revoice','Transpose','Layer','Share','Repeat','Clear'];
+const styles=['Free','Jugalbandi','Repeat','Complete','Rhythm','Sam','Drone','Arrange'];
+function ensembleMap(s){
+  const host=s[50]===1;
+  const apply=host?'Apply':'Host only';
+  switch(s[17]){
+    case 9: return s[86] && !(host && s[68]) ? {
+      select:'Stage',sel:'Pass lead on sam',save:'Twice: leave',env:'—',
+      help:`${s[91]===255?'Free play':s[91]===s[51]?'Your turn':'Keys muted · Listen to '+seatName(s[91])} · ${s[92]===255?'Open':seatName(s[92])+' next'} · Tap ] for a fill. Home returns to the instrument.`
+    } : s[50] ? {
+      select:`Seat · ${seatName(s[55])}`,sel:host?'Approve seat':'—',save:'Twice: leave',env:host?'Twice: remove':'—',
+      help:host?'Select a requesting seat, then SEL to pair.':'Wait for approval, then PLAY to ready.'
+    } : {
+      select:s[55]?'Join':'Host',sel:'Start',
+      help:player?'Choose Host on A and Join on B.':'Open 2-player rehearsal to pair locally.'
+    };
+    case 10: return {names:['Tabla','Drone','Scale lock','Local guide'],
+      values:[seatName(s[84]),seatName(s[85]),onOff(s[83]),onOff(s[62])],sel:apply,
+      help:'Host assigns parts. Each player controls their own guide.'};
+    case 11: return {names:['Target'],values:[seatName(s[65])],select:`Cue · ${signals[s[55]]}`,sel:'Send cue',
+      help:s[64]?`${signals[s[64]]} at cycle ${s[75]}.`:'Select a cue, then send it with SEL.'};
+    case 12: return {names:['Source','Transpose'],values:[s[60]?'Inbox':'Personal',s[70]],
+      select:`Action · ${phraseActions[s[67]]}`,sel:s[69]?'Confirm':'Execute',help:`${s[61]} notes · K1 switches between your turn and the inbox.`};
+    case 13: return {names:['Span','Autocapture','BPM','Pattern'],values:[s[82],onOff(s[63]),s[76],s[77]+1],
+      select:`Style · ${styles[s[81]]}`,sel:apply,help:'Choose a practice style and cycle span. Host applies changes.'};
+    case 14: return {names:['Local pattern'],values:[s[56]+1],select:`Section · ${'ABCD'[s[66]]}`,
+      save:'Map pattern',sel:host?'Launch':'Host only',help:'Map a local pattern with SAVE. Host launches the section.'};
+  }
+}
 function updateMap(s){
   const [mode,fx,page,running,fill,,,,,bend,clock,split,,,,lane,lost,overlay,slot,art,orn,depth,rate,glide,velocity]=s;
   const [rec,grid,leadin,remaining,,voice,full,,interval,tuning,sa]=s.slice(25);
   const compose=mode===3&&!fx, armed=rec===2, capture=rec===3||rec===4;
   const backing=overlay>=5&&overlay<=7, settings=overlay===8;
+  const room=ensembleMap(s), role=s[50], host=role===1;
   const erase=slot?'Drum edits':'Melody';
   let names=fx?[['Level','Decay','Tone','Type'],['Level','Time','Feedback','Type'],['Low','Mid','High','Frequency'],['Mix','Rate','Depth','Width'],['Mix','Rate','Depth','Feedback'],['Depth','Rate','Shape','Width']][page]:mode===1?['Sa','Latched keys','Backing','Pluck rate']:['Sa','Rhythm',clock?'External tempo':'Tempo','Drum level'];
   if(bend)names[0]='Bend range';
@@ -213,6 +257,10 @@ function updateMap(s){
     names=['Grid','Count-in','Loop voice','Erase'];
     values=[grids[grid],countIns[leadin],loopVoices[voice],erase];
     select=preset=algo='—';
+  }else if(room){
+    names=Array.from({length:4},(_,i)=>room.names?.[i]||'—');
+    values=room.values||[];
+    select=room.select||'—';preset=algo='—';
   }else if(overlay>=2){
     names=overlay===2?['Name position','Letter','—','—']:['—','—','—','—'];
     select=['Slot','Pair','Patch'][overlay-2]+' '+(slot+1);
@@ -223,7 +271,7 @@ function updateMap(s){
   $('#context').textContent=context.join('   ·   ');
   names.forEach((name,i)=>{knobHints[i].textContent=name;});
   $('#map-mode').textContent=overlays[overlay] || modes[mode]+(mode===3?(lane?' / Drums':' / Melody'):'')+(fx?' / '+fxNames[page]:'');
-  mapRows('#knobs',[['MASTER','Output level'],['SELECT',select],['PRESET',preset],['ALGO',algo],...names.map((n,i)=>['K'+(i+1),values.length?`${n} · ${values[i]}`:n])]);
+  mapRows('#knobs',[['MASTER','Output level'],['SELECT',select],['PRESET',preset],['ALGO',algo],...names.map((n,i)=>['K'+(i+1),values[i]!=null?`${n} · ${values[i]}`:n])]);
   const sel=lost?'Acknowledge clock loss':fx?'Toggle bypass':['No action','Clear latches',split?'Restore full keys':'Split tabla pads',running||armed||lane?'No action':'Rest / tie held note','No action'][mode];
   const actions=[fx?'Close rack':'Open rack',sel,'Hold to bend · K1 range','Motion · hold Expression',
     compose?'Lane · hold Record settings':mode===1&&!fx?'Backing interval':'Next scale group',running?'Stop to change clock':'Clock source',
@@ -236,7 +284,11 @@ function updateMap(s){
     for (const i of [0,1,4,5])actions[i]='—';
     actions[3]='Exit Expression';actions[7]='Hold for Sessions';
   }
-  if(overlay>=2){
+  if(room){
+    actions.fill('—');
+    actions[1]=room.sel; actions[2]=room.env||'—'; actions[4]='Next page';
+    actions[6]='Close menu'; actions[7]=room.save||'—'; actions[REC]='Panic';
+  }else if(overlay>=2){
     for (const i of [0,1,2,3,4,5,7,8,9,12,13])actions[i]='—';
     if(!running&&!backing)actions[PLAY]='—';
     if(backing){
@@ -252,21 +304,27 @@ function updateMap(s){
       actions[7]=['Twice: save slot','Pin scale / rhythm','—'][overlay-2];
     }
   }
-  $('#map-help').textContent=backing?`Sa ${(sa/1000).toFixed(2)} Hz · SELECT changes page. HOME exits.`:
+  actions[5]=role||overlay?'Hold for Lobby':`${actions[5]} · hold Lobby`;
+  if(role){
+    actions[PLAY]=host?(running||s[86]?'Group stop':'Group start'):s[86]?'Leave ensemble':'Ready / late join';
+    actions[9]='Fill · hold Signals';
+  }
+  $('#map-help').textContent=room?room.help:role?'Hold P for Lobby or ] for Signals (600 ms). Space + R leaves the room.':
+    backing?`Sa ${(sa/1000).toFixed(2)} Hz · SELECT changes page. HOME exits.`:
     settings?'Stop, choose with K4, then press SEL twice. HOME exits. Tap SAVE to undo.':
     compose&&!overlay?(capture?'Recording live. Tap REC to return to audition.':armed?(running?'Counting in. Recording starts after the last click.':'ARM · Release REC before PLAY. Press both together for panic.'):running?'Keys audition without writing. Tap REC to record.':'STEP · Tap REC, release it, then PLAY to record. Hold K for settings (600 ms).'):
-    'Hold 600 ms: L for Expression, Backspace for Sessions or [ for Backing mix.';
+    'Hold 600 ms: P for Lobby, L for Expression, Backspace for Sessions or [ for Backing mix.';
   const rows=actions.map((action,i)=>[labels[i]||['OCT −','OCT +'][i-12],action,caps[i]]);
   mapRows('#actions',[0,1,4,5,6,7,3].map(i=>rows[i]));
-  mapRows('#performance',[PLAY,REC,9,8,2,12,13].map(i=>rows[i]).concat([['PANIC','PLAY + REC','Esc']]));
+  mapRows('#performance',[PLAY,REC,9,8,2,12,13].map(i=>rows[i]).concat([['PANIC',role?'PLAY + REC · leave':'PLAY + REC','Esc']]));
 
   const transport=mode===3?['STEP · STOPPED','PLAY · AUDITION',remaining?`ARM · COUNT-IN ${remaining}`:'ARM','REC','DUB'][rec]:running?'PLAYING':'STOPPED';
   const title=overlays[overlay] || (fx?fxNames[page]:modes[mode]);
   const engine=$('#engine-status');
   if(ready)engine.lastChild.textContent=`${title} / ${transport}${compose&&full?' · FULL':''}${fill?' · FILL ARMED':''}`.toUpperCase();
   engine.dataset.transport=armed?'arm':capture?'rec':running?'play':'stop';
-  buttonElements[PLAY].querySelector('text').textContent=running?'STOP':'PLAY';
-  for(const bit of [PLAY,REC])buttonElements[bit].setAttribute('aria-label',`${labels[bit]}: ${actions[bit]}, ${caps[bit]}`);
+  buttonElements[PLAY].querySelector('text').textContent=role===2&&s[86]?'LEAVE':running?'STOP':'PLAY';
+  labels.forEach((label,bit)=>buttonElements[bit].setAttribute('aria-label',`${label}: ${actions[bit]}, ${caps[bit]}`));
   buttonElements[REC].classList.toggle('armed',armed);
 }
 const knobHints=Array.from({length:4},(_,i)=>text(642+i*106,158,'',svg,'panel-label assignment'));
@@ -301,7 +359,7 @@ function state(s) {
   const previous=currentState;
   currentState=s;
   // Beat, pulse and event counters update diagnostics without rebuilding the map.
-  if (s.every((v,i)=>v===previous[i]||[5,6,7,8,12,13,14,29,32,49].includes(i)))return;
+  if (s.every((v,i)=>v===previous[i]||i>=87||[5,6,7,8,12,13,14,29,32,49,58,59].includes(i)))return;
   updateMap(s);
 }
 function status(s){$('#status').textContent=s;}
@@ -328,6 +386,7 @@ function bootDisplay(){
 async function start() {
   if(loading)return;
   if(ctx && ready){
+    if(player)return ctx.resume();
     if(ctx.state==='running'){panic();await new Promise(r=>setTimeout(r,45));paused=true;await ctx.suspend();}
     else {paused=false;await ctx.resume();}
     audioLabel();$('#start').blur();
@@ -337,6 +396,8 @@ async function start() {
   try{
     ctx=new AudioContext({sampleRate:44100,latencyHint:'interactive'});
     ctx.onstatechange=audioLabel;
+    // Called synchronously for both frames by one explicit parent gesture.
+    if(player && ctx.state!=='running')await ctx.resume();
     await ctx.audioWorklet.addModule('app_worklet.js'+version);
     await ctx.audioWorklet.addModule('worklet.js'+version);
     const response=await fetch('app.wasm'+version);if(!response.ok)throw Error(`Instrument download (${response.status})`);
@@ -353,14 +414,22 @@ async function start() {
           keyElements.forEach((e,i)=>e.classList.toggle('lit',!!(m.keys&(1<<i))));
           buttonElements.forEach((e,i)=>e.classList.toggle('lit',!!(m.buttons&(1<<i))));
         }
-        if(m.type==='app'&&m.part==='tala'&&m.state)state(m.state);
+        if(m.type==='app'&&m.part==='tala'){
+          if(m.state)state(m.state);
+          if(m.op==='confirmShare'){
+            // Release local ownership before the modal can swallow keyup.
+            for(const owner of buttonOwners.get(1)||[])buttonOff(1,owner);
+            if(player && approveShare())post({type:'app',part:'tala',op:'shareTap'});
+          }
+          if(player && m.op==='packet')parent.postMessage({type:'tala-packet',ip:m.ip,bytes:m.bytes},location.origin,[m.bytes.buffer]);
+        }
       };
     });
-    node.connect(ctx.destination);node.port.postMessage({type:'load',wasm,master,store:saves.load()},[wasm]);
+    node.connect(ctx.destination);node.port.postMessage({type:'load',wasm,master,store:saves.load(),parts:{tala:!!player}},[wasm]);
     await boot;audioLabel();status('');
     state(initialState());
     for (const m of pending.splice(0)) post(m);
-    if(ctx.state==='suspended')bootDisplay();
+    if(!player && ctx.state==='suspended')bootDisplay();
   }catch(e){status(`Could not start: ${e.message}`);node?.disconnect();await ctx?.close();ctx=null;node=null;ready=false;$('#start').textContent='Retry';}
   finally{loading=false;$('#start').disabled=false;}
 }
@@ -372,17 +441,11 @@ function panic(){
   buttonsPost(panicMask,true);
   for(const [key,group] of [...owners])for(const owner of [...group])noteOff(key,owner);
 }
-$('#start').addEventListener('click',start);
-for(const name of ['pointerdown','pointerup','keydown','touchend']){
-  document.addEventListener(name,e=>{if(!e.target.closest?.('#start'))unlock();},{capture:true,passive:true});
-}
-start();
 $('#panic').addEventListener('click',panic);
 $('#velocity').addEventListener('input',e=>$('output').value=e.target.value);
-window.addEventListener('blur',panic);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)panic();});
 const keyMap=new Map(codes.map((c,i)=>[c,i]));
-document.addEventListener('keydown',e=>{
+function keyDown(e){
   if(e.code==='Escape'){
     if(!e.repeat)panic();
     return; // Also let the browser dismiss the enlarged screen.
@@ -394,12 +457,37 @@ document.addEventListener('keydown',e=>{
   if(bit<0)return;
   e.preventDefault();if(e.repeat)return;
   buttonOn(bit,e.code);
-});
-document.addEventListener('keyup',e=>{
+}
+function keyUp(e){
   if(keyMap.has(e.code))noteOff(keyMap.get(e.code),'k'+e.code);
   const bit=shortcuts.indexOf(e.code==='ShiftRight'?'ShiftLeft':e.code);
   if(bit>=0)buttonOff(bit,e.code);
-});
+}
+if(player){
+  // The parent remembers which frame received each physical keydown.
+  window.talaPlayer={start,keyDown,keyUp};
+  window.addEventListener('message',e=>{
+    if(e.origin!==location.origin || e.source!==parent || !ready)return;
+    const m=e.data;
+    if(m?.type==='tala-packet' && m.ip===(player==='A'?1:0) && m.bytes instanceof Uint8Array &&
+       m.bytes.length && m.bytes.length<=256){
+      node.port.postMessage({type:'app',part:'tala',op:'packet',ip:m.ip,bytes:m.bytes},[m.bytes.buffer]);
+    }
+    if(m?.type==='tala-action' && Number.isInteger(m.code) && m.code>=1 && m.code<=12){
+      if(m.code!==11 || approveShare())post({type:'app',part:'tala',op:'action',code:m.code});
+    }
+  });
+}else{
+  $('#start').addEventListener('click',start);
+  for(const name of ['pointerdown','pointerup','keydown','touchend']){
+    document.addEventListener(name,e=>{if(!e.target.closest?.('#start'))unlock();},{capture:true,passive:true});
+  }
+  start();
+  window.addEventListener('blur',panic);
+  document.addEventListener('keydown',keyDown);
+  document.addEventListener('keyup',keyUp);
+  $('#midi').addEventListener('click',connectMIDI);
+}
 $('#screen-zoom').addEventListener('click',()=>$('#large-screen').showModal());
 $('#close-screen').addEventListener('click',()=>$('#large-screen').close());
 $('#large-screen').addEventListener('click',e=>{if(e.target===$('#large-screen'))$('#large-screen').close();});
@@ -427,7 +515,6 @@ async function connectMIDI(){
   }catch(e){status(e.message);}
 }
 function receiveMIDI(e){if(!document.hidden)post({type:'app',part:'midi',data:Array.from(e.data)});}
-$('#midi').addEventListener('click',connectMIDI);
 
 // Read-only diagnostics for browser regression checks; no musical state setters.
 window.talaDiagnostics=()=>({ready,audio:ctx?.state,sampleRate:ctx?.sampleRate,frames:frameCount,state:currentState.slice(),held:owners.size});
