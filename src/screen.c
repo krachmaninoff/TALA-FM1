@@ -25,23 +25,26 @@ static int width(const char *s) { return 7*(int)strlen(s)-2; }
 static int large_width(const char *s) { return strlen(s) == 4 ? 46 : 2*width(s); }
 
 /* Lowercase vowels encode a macron over the corresponding capital. */
-static void text(Pixel *p, int x, int y, const char *s, Pixel c, int zoom) {
+static void lettering(Pixel *p, const char *s, Pixel c, int zoom) {
     int step = zoom == 2 && strlen(s) == 4 ? 12 : 7*zoom;
-    for (; *s; ++s, x += step) {
+    for (; *s; ++s, p += step) {
         int ch = *s;
         if (ch >= 'a') {
-            box(p, x+zoom, y-2*zoom, 3*zoom, zoom, c);
+            box(p, zoom, -2*zoom, 3*zoom, zoom, c);
             ch -= 'a'-'A';
         }
         for (int j = 0; j < 7; ++j)
             for (int i = 0; i < 5; ++i)
                 if (letters[ch-' '][j] & (16 >> i))
-                    box(p, x+i*zoom, y+j*zoom, zoom, zoom, c);
+                    box(p, i*zoom, j*zoom, zoom, zoom, c);
     }
 }
 
+/* Fold fixed panel coordinates into a single framebuffer offset. */
+#define text(p,x,y,s,c,z) lettering((p)+240*(y)+(x),(s),(c),(z))
+
 /* A byte holds palette index and run length; 111 extends by one byte. */
-static void sprite(Pixel *p, Sprite s) {
+static void draw_runs(Pixel *p, Sprite s, int miniature) {
     const uint8_t *runs = s.runs;
     for (int j = 0; j < s.h; ++j) {
         for (int i = 0; i < s.w;) {
@@ -49,11 +52,17 @@ static void sprite(Pixel *p, Sprite s) {
             int n = 1 + (code >> 5);
             if (n == 8) n += *runs++;
             Pixel c = s.palette[code & 31];
-            if (c) box(p, s.x+i, s.y+j, n, 1, c);
+            if (c && !miniature) box(p, s.x+i, s.y+j, n, 1, c);
+            /* Sample one pixel per 4x4 cell directly in the RLE stream. */
+            else if (c && (j&3) == 2)
+                for (int k = (i+1)/4; k < (i+n+1)/4; ++k)
+                    p[(s.y+j/4)*240+s.x+k] = c;
             i += n;
         }
     }
 }
+
+static void sprite(Pixel *p, Sprite s) { draw_runs(p,s,0); }
 
 #include "title.h"
 
@@ -83,9 +92,9 @@ static void status(Pixel *p, const TalaView *v, Theme t) {
     const char *source = !v->external ? "INT" : v->external == 1 ? "USB" : "TRS";
     text(p, 57, 5, source, t.ink, 1);
     if (v->external) text(p, 85, 5, v->lock ? "LOCK" : "WAIT", t.ink, 1);
-    if (v->lost) {
+    if (v->lost || (v->band.players && v->band.warning)) {
         box(p, 119, 2, 36, 13, t.alert);
-        text(p, 124, 5, "LOST", t.ground, 1);
+        text(p, 124, 5, v->lost ? "LOST" : "LEN?", t.ground, 1);
     } else if (v->mode == T_COMPOSE && (v->rec == T_STEP ? !v->fx : v->lane || v->fx)) {
         const char *state = v->full ? "FULL" : transport_name(v->rec);
         int lit = v->full || v->rec != T_STEP;
@@ -166,14 +175,15 @@ static void string_light(Pixel *p, int drone, int string, int age) {
     if (age < 180) sparkle(p,(drone ? 172 : 132)+offset,110-age/30,4-age/50);
 }
 
+static const Sprite *const voice_art[] = {
+    &harmonium_art,&bansuri_art,&sitar_art,&vowel_art,&pad_art,
+    &sarod_art,&santoor_art,&veena_art,&sarangi_art,&shehnai_art,
+    &ravanhatta_art,&dotara_art,&jaltarang_art
+};
+
 static void melody(Pixel *p, const TalaView *v) {
-    static const Sprite *const voices[] = {
-        &harmonium_art,&bansuri_art,&sitar_art,&vowel_art,&pad_art,
-        &sarod_art,&santoor_art,&veena_art,&sarangi_art,&shehnai_art,
-        &ravanhatta_art,&dotara_art,&jaltarang_art
-    };
     int voice = v->audible_voice;
-    Sprite art = *voices[voice];
+    Sprite art = *voice_art[voice];
     /* Keep the bell above the key/pad strip, which starts at row 137. */
     if (voice == T_SHEHNAI) art.y -= 7;
     sprite(p, art);
@@ -503,6 +513,37 @@ static void guide(Pixel *p, const TalaView *v, Theme t, int count, int pad) {
     }
 }
 
+/* A brass cap, amber glass and a jade foot for this instrument. Only a
+   reported attack can raise the flame. Gold rail: solid now, split next. */
+static void lantern(Pixel *p, const TalaView *v, int i, int x, int y, int z, int own, int last) {
+    static const char glass[] =
+        "   1   "
+        "  121  "
+        " 13331 "
+        "0134310"
+        "0135310"
+        " 13331 "
+        "  666  "
+        "   6   ";
+    const BandPlaying *b = &v->band;
+    int lost = v->lost;
+    int lit = !lost && (b->active & (1<<i));
+    int high = v->motion && (((unsigned)v->time_ms/160+i)&1);
+    Pixel rim = lost ? palette.alert : palette.line;
+    Pixel light = lit ? palette.ink : palette.label;
+    Pixel colors[] = {lit ? RGB(0x90352a) : palette.panel,rim,light,
+                      lit ? RGB(0xfa863e) : palette.panel,
+                      lit && high ? light : rim,light,own ? JADE : rim};
+    for (int j = 0; glass[j]; ++j) {
+        if (glass[j] != ' ')
+            box(p,x+(j%7-3)*z,y+(j/7-4)*z,z,z,colors[glass[j]-'0']);
+    }
+    if (!lost && (i == b->leader || (last && i == b->next))) {
+        box(p,x-3*z,y+5*z,7*z,2,palette.gold);
+        if (i != b->leader) box(p,x-1,y+5*z,3,2,palette.ground);
+    }
+}
+
 static void score(Pixel *p, const TalaView *v, Theme t, const TalaScore *cycle) {
     int count = cycle->grid.counts;
     int beat = v->beat > 0 && v->beat <= count ? v->beat : 0;
@@ -616,11 +657,17 @@ static void score(Pixel *p, const TalaView *v, Theme t, const TalaScore *cycle) 
     if (editor && !v->fx && live && v->bol > 0 && v->bol <= T_TA)
         text(p,87,181,bols[v->bol],t.gold,1);
     if (!steps && shown >= 0) text(p,87,181,key,t.gold,1);
+    const BandPlaying *b = &v->band;
+    if (b->players) {
+        for (int i = 0; i < BAND_SEATS; ++i)
+            if (b->players & (1<<i))
+                lantern(p,v,i,119+8*i,183,1,i == b->seat,live && v->group == cycle->grid.groups);
+    }
     if (v->pending > 0 && v->pending <= T_PATTERNS) {
-        text(p, 136, 181, "NEXT:", t.label, 1);
-        text(p, 178, 181, tala_scores[v->pending-1].short_name, t.gold, 1);
+        text(p, b->players ? 156 : 136, 181, b->players ? "NEXT" : "NEXT:", t.label, 1);
+        text(p, b->players ? 187 : 178, 181, tala_scores[v->pending-1].short_name, t.gold, 1);
     } else {
-        if (!v->motion) text(p, 118, 181, "STILL", t.label, 1);
+        if (!v->motion && !b->players) text(p, 118, 181, "STILL", t.label, 1);
         text(p, 231-width(cycle->groups), 181, cycle->groups, t.ink, 1);
     }
 }

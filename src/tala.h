@@ -2,7 +2,7 @@
 #define TALA_H
 #include <stdint.h>
 #ifndef TALA_VERSION
-#define TALA_VERSION "v1.2"
+#define TALA_VERSION "v1.3"
 #endif
 /* Host instrument ABI, single owner, one instance. All timestamps in us. */
 enum { T_PLAY, T_HOME, T_PANIC, T_ACK, T_FX, T_SOURCE, T_DRONE,
@@ -11,7 +11,8 @@ enum { T_PLAY, T_HOME, T_PANIC, T_ACK, T_FX, T_SOURCE, T_DRONE,
        T_ARTICULATION, T_ORNAMENT, T_DEPTH, T_RATE, T_GLIDE, T_VELOCITY,
        T_PIN, T_RECALL, T_AUDITION, T_RECORD, T_GRID, T_LEADIN, T_LOOPVOICE,
        T_ERASE, T_TUNE, T_MIX1, T_MIX2, T_MIX3, T_MIX4, T_TAN1, T_TAN2,
-       T_TAN3, T_TAN4, T_REED1, T_REED2, T_REED3, T_REED4, T_INTERVAL };
+       T_TAN3, T_TAN4, T_REED1, T_REED2, T_REED3, T_REED4, T_INTERVAL,
+       T_GROUP, T_COPY, T_COACH, T_MONITOR };
 enum { T_STEP, T_LISTEN, T_ARM, T_REC, T_DUB };
 #define T_LIVE_MAX 96
 #define T_CURVE_MAX 96
@@ -22,6 +23,8 @@ typedef struct {
     TalaEvent events[T_LIVE_MAX];
     TalaBend curve[T_CURVE_MAX];
 } TalaTake;
+typedef struct { TalaTake take; uint8_t pattern,sa,voice; int8_t tuning; } BandPhrase;
+#include "ensemble_link.h"
 #define T_SESSION_SIZE 18432
 #define T_NAME_LEN 12
 enum { T_TITLE_MS=4600 };
@@ -54,11 +57,18 @@ typedef struct {
     uint8_t live_count;
     TalaEvent live[T_LIVE_MAX];
     uint8_t ribbon[96]; /* shared bend trace, neutral=0, otherwise 1..100 */
+    BandPlaying band;
+    uint32_t phrase_revision; /* volatile turn and Compose edit generation */
 } TalaView;
 typedef struct {
     int page,slot,pos,confirm,message;
     char name[T_NAME_LEN+1], saved[3][T_NAME_LEN+1];
+    BandPanel band;
 } TalaMenu;
+int tala_band_submit(const BandPlan *plan,const uint8_t sections[4],int guide,int capture);
+int tala_band_cancelled(void);
+int tala_phrase_request(int action,const BandPhrase *phrase,int delta,const TalaView *expected);
+int tala_phrase_result(BandPhrase *out);
 void tala_menu_draw(uint16_t *pixels,const TalaView *v,const TalaMenu *m);
 void tala_resume_silent(void);
 int tala_can_save(void);

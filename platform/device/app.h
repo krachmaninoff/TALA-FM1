@@ -13,6 +13,16 @@ void app_splash(void);
 #define APP_BLOCK 256u
 #define APP_TOUCH
 
+#if FM1B_WIFI_OWN
+#define APP_WIFI_STORE
+uint8_t *app_wifi_store(void);
+void app_wifi_store_dirty(void);
+#endif
+#if FM1B_BLE || FM1B_WIFI_OWN
+#define APP_BLE_AT_BOOT 0
+#define APP_BLE_STORE
+#endif
+
 /* Preserve the calibration's id and address. Each object owns two sectors. */
 enum { OBJ_PANEL, OBJ_BANK0, OBJ_NOBJ=OBJ_BANK0+30 };
 #define TALA_PAIR(i) (0x97000u+0x2000u*(i))

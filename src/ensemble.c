@@ -5,8 +5,19 @@
 #include <math.h>
 #include <string.h>
 
+/* Keep the sample-rate returns out of contention with the wavetable reads
+   in flash. fm1-base verifies the complete RAM call graph at link time. */
+#ifdef TALA_PI32_SINGLE_CORE
+#include "plat.h"
+#define FX_RAM PLAT_RAM_CODE
+#define FX_CALL(fn) PLAT_FAR(fn)
+#else
+#define FX_RAM
+#define FX_CALL(fn) fn
+#endif
+
 enum { KEYS = 5, MODES = 6, LINES = 4, SPACE = 2400, TABLE = 1024 };
-typedef const int16_t (*Bank)[513];
+typedef const int16_t *const *Bank;
 typedef struct {
     float attack, release, decay, brightness, scoop, vibrato, speed, detune;
     Bank core, edge;
@@ -85,7 +96,7 @@ typedef struct {
 } Slide;
 static struct {
     Slide slide[KEYS];
-    float take[KEYS], target[KEYS]; /* sounding key, including release; logical slot */
+    float take[KEYS], target[2*KEYS]; /* shared physical voices, separate loop and audition IDs */
     int mode, duration, remaining;
     uint32_t phase, speed;
     float depth, offset, delta, next;
@@ -439,7 +450,7 @@ enum { TAKE_ID=33*128+3 };
 void ens_take_bend(int id,int cents)
 {
     unsigned slot=(unsigned)id-TAKE_ID;
-    if (slot<KEYS) expression.target[slot]=pitch_offset(limit(cents,-200,900)*(.69314718056f/1200));
+    if (slot<2*KEYS) expression.target[slot]=pitch_offset(limit(cents,-200,900)*(.69314718056f/1200));
 }
 
 #include "expression.h"
@@ -455,7 +466,7 @@ void ens_release(int id)
 {
     for (int i=0;i<KEYS;i++) if (b.key[i].id==id) {
         Key *k=b.key+i;
-        if (k->held && (unsigned)id-TAKE_ID<KEYS) expression.target[id-TAKE_ID]=0;
+        if (k->held && (unsigned)id-TAKE_ID<2*KEYS) expression.target[id-TAKE_ID]=0;
         if (k->latched) k->env*=b.loop.latch;
         k->held=k->latched=k->repeat=0;
     }
@@ -926,7 +937,7 @@ static inline void reflect(Line *d, float x)
     if (++d->pos==d->len) d->pos=0;
 }
 
-static void room(float *lr)
+static FX_RAM void room(float *lr)
 {
     Line *lines=b.room;
     float pole=fx.now.pole, loop=fx.now.loop;
@@ -970,7 +981,7 @@ static void room(float *lr)
     lr[1]+=wet*(y[1]+y[2]);
 }
 
-static float tap(int lag)
+static FX_RAM float tap(int lag)
 {
     int p=fx.echo.write-lag;
     return fx.echo.valid<lag ? 0 : fx.tape[p<0 ? p+TAPE : p];
@@ -978,7 +989,7 @@ static float tap(int lag)
 
 typedef struct { float left,right,feedback; } Return;
 
-static Return read_heads(Heads h)
+static FX_RAM Return read_heads(Heads h)
 {
     float l=tap(h.left), f=fx.now.regen;
     float old=fx.echo.feedback;
@@ -996,7 +1007,7 @@ static Return read_heads(Heads h)
     return (Return){l,r,old+.63f*(send-old)};
 }
 
-static void echo_tick(float *lr, float mono)
+static FX_RAM void echo_tick(float *lr, float mono)
 {
     Echo *e=&fx.echo;
     int half=5*fx.div, len=2*half+1;
@@ -1077,9 +1088,8 @@ static void advance_ramps(void)
     }
 }
 
-static void effects(float *lr)
+static FX_RAM void effects(float *lr)
 {
-    if (fx.ramp|fx.send_ramp|fx.level_ramp) advance_ramps();
     float mono=lr[0]+lr[1];
     if (fx.now.level) {
         /* Invalidate old returns on re-entry without clearing 38 KB at once. */
@@ -1219,7 +1229,7 @@ void ens_tick(float *left, float *right)
         if (s->left || s->velocity) slide_tick(k,s);
         float pitch=live;
         unsigned slot=(unsigned)k->id-TAKE_ID;
-        if (slot<KEYS) {
+        if (slot<2*KEYS) {
             /* On release keep this note's pitch even if its ID is reused. */
             float *x=expression.take+i;
             if (k->held && *x!=expression.target[slot]) *x=approach(*x,expression.target[slot]);
@@ -1255,7 +1265,8 @@ void ens_tick(float *left, float *right)
     }
     for (int i=0;i<2;i++) b.residue[i]=clean(b.residue[i]*choke);
     mod_tick(lr);
-    effects(lr);
+    if (fx.ramp|fx.send_ramp|fx.level_ramp) advance_ramps();
+    FX_CALL(effects)(lr);
     for (int i=0;i<2;i++) {
         b.dc[i]=clean(b.dc[i]+(49*inverse)*(lr[i]-b.dc[i]));
         lr[i]-=b.dc[i];

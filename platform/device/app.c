@@ -6,8 +6,8 @@
 #include "core/display.h"
 #include "panel.h"
 
-#if FM1B_CPU2 || FM1B_BLE || FM1B_WIFI || FM1B_COMPANION
-#error TALA requires single-core operation without radio or companion
+#if FM1B_CPU2 || FM1B_COMPANION || ((FM1B_WIFI || FM1B_BLE) && !(FM1B_WIFI_OWN && FM1B_WIFI_AP && FM1B_BLE_OWN))
+#error TALA requires single-core operation with the supported radio profile or radio off
 #endif
 #ifndef PLAT_HOST
 #if FM1B_UAC || FM1B_UAC_OUT || FM1B_AUDIO_ASIDE || FM1B_AUDIO_AHEAD
@@ -44,6 +44,7 @@ static uint32_t tala_now(TalaClock *clock)
 #endif
 
 #include "menu.h"
+#include "ensemble_host.h"
 
 void app_init(void)
 {
@@ -62,6 +63,7 @@ void app_init(void)
 #endif
     tala_backup_busy=0;
     tala_boot_session();
+    band_init();
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -105,15 +107,22 @@ void app_panic(void)
     tala_muting = 0;
     irq_restore(flags);
 #endif
+    if (band_room.plan.role) band_leave();
 }
 
 #include "gestures.h"
+#include "conductor.h"
 
 void app_input_only(void)
 {
     Ingress *q = &tala_rt.input;
     uint32_t held=plat_buttons();
-    int exiting=tala_gestures(held,ingress_frame(q));
+    int exiting=0;
+    if (!band_controls(held,ingress_frame(q))) {
+        uint32_t mask=1u<<B_GLO;
+        if (band_room.plan.role) mask|=TALA_PLAY|(1u<<B_SEQ);
+        exiting=tala_gestures(held&~mask,ingress_frame(q));
+    }
     /* Drain during panic, but never let a busy port starve the base
        main loop (including its update service). SysEx stays with fm1-base. */
 #ifndef PLAT_HOST
@@ -166,6 +175,10 @@ static int tala_rect(void *ctx, unsigned x, unsigned y, unsigned w, unsigned h,
        planner may overwrite the single wire-order buffer for the next tile. */
     app_input_only();
     lcd_sync();
+#ifdef TALA_RADIO_WIFI
+    /* Long redraws share the foreground with the AP/STA receive ring. */
+    if (band_panel.network==5) plat_yield();
+#endif
 #endif
     return 1;
 }
@@ -192,6 +205,7 @@ static void tala_present(void)
         v->focus_ms>32 && v->strike_ms>32) return;
     state=current; beat=v->beat; note=v->note; focus=v->focus; last=now;
 #endif
+    if (tala_menu.page>=9) tala_menu.band=band_panel;
     if (tala_menu.page) tala_menu_draw(tala_pixels,v,&tala_menu);
     else tala_draw(tala_pixels,v);
     tala_display_present(&tala_display, tala_pixels, tala_rect, 0);
@@ -225,6 +239,7 @@ void app_frame(void)
 {
     app_input_only();
     tala_menu_commit();
+    band_service();
     if (tala_message && plat_ms() - tala_message_ms < 1500u) return;
     tala_message = 0;
     tala_present();

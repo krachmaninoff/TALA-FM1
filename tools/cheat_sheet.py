@@ -1,18 +1,21 @@
-"""Build the six-page TĀLA v1.2 reference, using embedded Barlow fonts.
+"""Build the seven-page TĀLA v1.3 reference, using embedded Barlow fonts.
 
 Run from any directory:
     uv run --no-project --with reportlab --with pymupdf python -B tools/cheat_sheet.py
 
 All paths default to this repository. Fonts come from the pinned fm1-base
 checkout in README.md; alternatively pass --fonts DIR. Screens are native
-captures in docs/. --screen-source FILE imports a native 240x240 Compose capture,
+240x240 browser canvas captures in docs/ (use the local two-player rehearsal
+for Lobby, Signals and Phrases; never show a key). Capture art/title.png 4.3 s
+after boot. --screen-source FILE imports a native 240x240 Compose capture,
 decoding and re-encoding pixels without source metadata. No network, emulator,
 firmware build or audio generation is needed. Outputs: TALA-Cheat-Sheet.pdf and
 ignored build/guide-review/{page-*.png,extracted.txt,review.json} unless --no-review.
 
 Content audited against src/tala.c, catalog.c, ensemble.c, screen.c,
-pages.h, recorder.h, timeline.h, session.h, modulation.h, transport.c and
-platform/device/{app.c,panel.h,gestures.h,menu.h}. Not hardware verification.
+pages.h, recorder.h, timeline.h, session.h, modulation.h, transport.c, courtyard.h,
+group.h, room.c, web/rehearsal.html and platform/device/{app.c,panel.h,gestures.h,
+menu.h,conductor.h,ensemble_host.h,radio.h}. Not hardware verification.
 """
 
 from __future__ import annotations
@@ -54,8 +57,10 @@ MUTED = "#705469"
 LINE = "#e2cdb9"
 WASH = "#f4e7d8"
 TEAL = "#25665e"
-VERSION = 'v1.2'
-NAV = ('Controls', 'Perform', 'Steps / FX', 'Record', 'Library / MIDI', 'Sessions / Expression')
+VERSION = 'v1.3'
+NAV = ('Controls', 'Perform', 'Steps / FX', 'Record', 'Library / MIDI', 'Sessions / Expression', 'Ensemble')
+SCREENS = ('fill', 'live', 'drone', 'drums', 'fx', 'explore', 'expression', 'sessions',
+           'recording', 'dub', 'backing', 'grid', 'compose', 'lobby', 'stage', 'signals', 'phrases')
 
 
 def catalog():
@@ -79,7 +84,7 @@ class Sheet:
                         initialFontName="Medium", initialFontSize=11.5)
         self.c.setTitle("TĀLA — FM-1 control & playing reference")
         self.c.setAuthor("TĀLA")
-        self.c.setSubject(f"{VERSION} | Controls, backing, Compose, live recording, effects, MIDI input, sessions and expression")
+        self.c.setSubject(f"{VERSION} | Controls, backing, Compose, live recording, effects, MIDI input, sessions, expression and Ensemble")
         self.c.setCreator("TĀLA cheat_sheet.py / ReportLab")
         self.bounds = []
         self.page = 0
@@ -113,6 +118,7 @@ class Sheet:
             textColor=HexColor(color), spaceBefore=0, spaceAfter=0,
             splitLongWords=False,
         )
+        text = re.sub(r'\bp\. (\d+)\b', r'<link href="#\1">p. \1</link>', text)
         p = Paragraph(text, style)
         _, height = p.wrap(width, H)
         if y + height > 794:
@@ -178,6 +184,10 @@ class Sheet:
         self.text(172, 23, f'M-VAVE FM-1     /     {number:02}   OF   {len(NAV):02}', 10, GOLD, 'SemiBold')
         self.text(171, 53, title, 27, CREAM, 'Bold')
         self.text(172, 73, subtitle, 11.5, CREAM)
+        for ref in re.finditer(r'page (\d+)', subtitle):
+            x = 172 + pdfmetrics.stringWidth(subtitle[:ref.start()], 'Medium', 11.5)
+            width = pdfmetrics.stringWidth(ref.group(), 'Medium', 11.5)
+            self.c.linkRect('', ref[1], (x, H-78, x+width, H-61), thickness=0)
         for i in range(7):
             side = [2,3,3,5,3,3,2][i]
             self.c.saveState()
@@ -188,14 +198,17 @@ class Sheet:
         self.rect(M, 806, CW, 0.6, LINE)
         self.text(M, 823, f"TĀLA   /   {VERSION}", 9.5, MUTED, "SemiBold")
         labels = [f'{i:02} {label}' for i, label in enumerate(NAV, 1)]
-        xx = W - M - sum(pdfmetrics.stringWidth(label, 'Bold' if i == number else 'Medium', 9.5)
-                         for i, label in enumerate(labels, 1)) - 15 * (len(labels) - 1)
+        xx = M + 70
+        used = sum(pdfmetrics.stringWidth(label, 'Bold' if i == number else 'Medium', 9.5)
+                   for i, label in enumerate(labels, 1))
+        gap = (W - M - xx - used) / (len(labels) - 1)
+        assert gap >= 7, gap
         for i, label in enumerate(labels, 1):
             font = "Bold" if i == number else "Medium"
             self.text(xx, 823, label, 9.5, ROSE if i == number else MUTED, font)
             length = pdfmetrics.stringWidth(label, font, 9.5)
             self.c.linkRect("", str(i), (xx, H - 829, xx + length, H - 810), thickness=0)
-            xx += length + 15
+            xx += length + gap
 
     def picture(self, image, x, y, width):
         height = width * image.height / image.width
@@ -270,7 +283,7 @@ def controls(s):
     button(cx(105),cy(278),43,'OCT −','Down',5)
     button(cx(220),cy(278),43,'OCT +','Up',5)
     buttons=[('FX','Rack',3),('SEL','Action',3),('ENV','Bend',6),('LFO','Motion',6),
-             ('EDIT','Lane',4),('GLO','Clock',5),('HOME','Exit',2),('SAVE','Undo',6),
+             ('EDIT','Lane',3),('GLO','Clock',5),('HOME','Exit',2),('SAVE','Undo',4),
              ('ARP','Drone',2),('SEQ','Fill',2),('PLAY','Start',4),('REC','Arm',4)]
     for i,entry in enumerate(buttons):
         button(cx(622+i%6*70),cy(180+98*(i//6)),30,*entry)
@@ -309,13 +322,13 @@ def controls(s):
     guide(x2,450,'Hold and combine',[
         ('ARP','Mix, Tanpura, Shruti and tuning',2),('EDIT','Record setup in Compose',4),
         ('SAVE','Sessions, favorites and presets',6),('LFO','Legato, slide, ornaments and touch',6),
-        ('ENV + K1','Set the bend range, 1–7 semitones',6),('KEY + SEL','Tie a step in Compose',3)])
+        ('ENV + K1','Set the bend range, 1–7 semitones',6),('GLO','Open the Ensemble lobby',7)])
     guide(M,606,'Play and record',[
         ('PLAY','Start or stop the internal clock',4),('REC','Arm or punch in / out in Compose',4),
         ('SEQ / FILL','Cue or cancel a one-shot fill',2),('EDIT','Switch Compose lanes',3),
         ('SAVE','Undo one gesture or recording pass',4),('GLO','Choose the clock while stopped',5)])
     guide(x2,606,'Context and shortcuts',[
-        ('SEL','Clear Drone or toggle the Live split',2),('SEL','Insert a rest in stopped Compose',3),
+        ('SEL','Clear Drone or toggle the Live split',2),('SEL','Rest in Compose; KEY + SEL ties',3),
         ('SEL','Acknowledge a lost clock first',5),('FX','Open the rack; SEL toggles bypass',3),
         ('OCT − / +','Shift new notes up to three octaves',5),('HOME','Leave the editor or return to Riyaz',2)])
     s.rect(M,758,CW,34,PLUM)
@@ -435,7 +448,7 @@ def compose(s):
     y = max(y+134,end)+14
     y = s.section(M, y, CW, "Effects rack", "SIGNAL PATH   /   K1–K4")
     fx_top=y
-    s.screen('fx',M+3,y+3,126,crop=(0,22,240,222))
+    s.screen('fx',M+3,y+3,126,crop=(0,25,240,223))
     y = s.para(xx, y, CW-145,
         "<b>FX</b> opens / closes the rack; <b>HOME</b> closes it. <b>SELECT</b> changes page; <b>SEL</b> bypasses / restores that page, keeping its settings. "
         "The rack overrides SELECT, K1–K4 and SEL; <b>ENV + K1 still sets bend range</b>. "
@@ -478,7 +491,8 @@ def recording(s):
         s.text(xx+9,y+20,str(i+1),11,INK if i==3 else CREAM,'Bold')
     end = s.para(M+12,y+32,CW-24,'Choose <b>Rupak</b> (3 + 2 + 2). After the count-in, leave 1–2–3 empty. Play on 4. On 7, hold a note through <b>sam</b> and release it on 2. Listen for one smooth note across the wrap. A hold can last up to one cycle.',11.7,CREAM)
     assert end<=y+72, end
-    y = s.section(M,y+92,CW,'Punch in  /  Add or correct a part','PLAY FIRST TO REHEARSE')
+    s.screen('dub',W-M-116,y+93,113,crop=(8,37,232,59))
+    y = s.section(M,y+92,CW,'Punch in  /  Add or correct a part')
     y = s.rows(M,y,CW,[
         ('REC / DUB','While playing, tap <b>REC</b> to punch in immediately. <b>DUB</b> means a melody already exists. Tap REC again to punch out. You can keep playing between passes.'),
         ('Correction','Match the <b>pitch, patch and onset</b> of a live note to replace just that event. Try a softer attack or a longer hold. A different pitch, patch or start time adds a note.'),
@@ -490,7 +504,7 @@ def recording(s):
     end = s.rows(x,y,w,[
         ('K1  Grid','Snap new notes to 1/4, 1/8, <b>1/16</b> (default) or 1/8T (triplets). <b>Off</b> keeps clock resolution: 24 pulses per quarter note (24 PPQN).'),
         ('K2  Count in','<b>Cycle</b> (default), <b>4 Beats</b> (four clicks) or <b>Off</b> for an immediate start.'),
-        ('K3  Loop voice','<b>Auto:</b> live notes use their recorded presets; steps follow PRESET. Choose <b>1–13</b> to override both for this pattern.'),
+        ('K3  Loop voice','<b>Auto:</b> live notes keep their sounds; steps follow PRESET. Choose <b>1–13</b> to override both (Bansuri here).'),
         ('K4  Erase','Stop. Choose <b>Melody</b> (steps + live notes and bends) or <b>Drum edits</b> (mutes). Tap <b>SEL twice</b> within 3.5 seconds. HOME, then tap SAVE to undo.'),
     ], key_width=75, size=11.4, gap=5)
     y = max(end,y+151)+12
@@ -512,6 +526,9 @@ def midi(s,y):
     y += 3
     y = s.para(M, y, CW,
         "MIDI input / clock following only; no MIDI output / thru, Bluetooth or USB audio.", 10.7, MUTED)
+    y = s.para(M, y+14, CW,
+        '<b>Playing with others?</b> Tap GLO to select INT before joining. Hold GLO to open the Ensemble lobby (p. 7). '
+        'The host sets the group tempo. Leave the room before switching back to USB or TRS clock.', 11.2, TEAL)
     assert y <= 794, f"Library page ends at {y:.1f}"
     s.finish_page()
 
@@ -553,22 +570,76 @@ def sessions(s):
     s.finish_page()
 
 
+def ensemble(s):
+    s.header(7, 'Ensemble', 'Share timing, cues and phrases. Each player makes sound locally. No audio streaming.')
+    s.rect(M, 110, CW, 66, PLUM)
+    s.text(M+11, 129, '2-player rehearsal  /  Web only', 14, GOLD, 'Bold')
+    s.text(W-M-142, 128, 'ONE TAB   /   NO WI-FI OR MIDI', 10, CREAM, 'SemiBold')
+    end = s.para(M+11, 136, CW-22,
+        '<b>Enable both players.</b> Use the numbered buttons: <b>1 Host</b> (A), <b>2 Join</b> (B), <b>3 Confirm</b> (A), <b>4 Ready</b> (B), '
+        '<b>5 Play / stop</b> (A). Click A or B to direct the keyboard. Use <b>Home</b> to play and <b>Menu</b> to return.', 11.5, CREAM)
+    assert end < 173
+
+    x, w = M+145, CW-145
+    y = s.section(M,190,CW,'Wi-Fi mode  /  Lobby','FM-1   /   TAP GLO FOR INT   /   HOLD GLO FOR 0.6 S')
+    s.screen('lobby', M+3, y+3, 125)
+    end = s.rows(x, y, w, [
+        ('Connect', 'Stop on <b>INT</b> and disarm REC on both units. SELECT <b>HOST</b> or <b>JOIN</b>, tap SEL. Host: hold ARP for the four-character code.'),
+        ('Guest', 'SELECT the network, tap SEL. Set one character per knob, <b>K1–K4</b> from left to right. Tap <b>SEL once</b> to join.'),
+        ('Host', 'Select <b>ASK</b> and tap <b>SEL</b> to approve. To remove a guest, select their seat and tap ENV twice.'),
+        ('PLAY', 'Guest: tap once. Host: wait for <b>READY TO START</b>, then tap PLAY. Tap again to queue <b>END</b>. <b>On an active guest, PLAY leaves.</b>'),
+    ], key_width=53, size=11.2, gap=4)
+    y = max(y+131, end)+6
+    y = s.para(M,y,CW,'<b>EDIT</b> cycles six pages. <b>HOME</b> shows the instrument. Hold <b>GLO</b> to return. <b>SAVE twice</b> in Lobby leaves. <b>REC</b> in the menu is panic.',11.3,TEAL)
+
+    y = s.section(M,y+13,CW,'Circle & Practice  /  Set up a round','HOST: SEL TO APPLY')
+    y = s.table(M,y,[72,109,91,97,77,CW-446],[
+        ['PAGE','SELECT','K1','K2','K3','K4'],
+        ['Circle','—','Tabla player','Drone player','Scale lock','Local guide'],
+        ['Practice','Style','Span: 1 / 2 / 4','Local capture','BPM','Tāla'],
+    ],size=11.2,pad=3.5)
+    y = s.para(M,y+5,CW,'<b>GUIDE</b> lets you hear local backing even if another player covers it. Leave it off on shared speakers. '
+        'In <b>JUGALBANDI</b>, trade the lead every 1, 2 or 4 cycles. <b>CAPTURE</b> keeps your last nonempty cycle on your turn.',11.3)
+
+    y += 14
+    s.screen('stage',M+3,y+3,125)
+    top = s.section(x,y,w,'Live stage  /  Your first duet','SEL PASSES THE LEAD')
+    end = s.para(x,top,w,'Play on <b>YOUR TURN</b> or <b>ANSWER</b>. <b>LISTEN</b> mutes keys, pads and MIDI notes. Press again on your turn. Choose <b>Free</b> to play together.',11.2)
+    end = s.para(x,end+4,w,'<b>Signals:</b> tap SEQ for FILL. Hold SEQ, SELECT Fill, Break, Return, Solo, Swap or End (host only). K1 targets Solo/Swap. SEL sends.',11.2)
+    end = s.para(x,end+4,w,'<b>Sections:</b> SELECT A–D. K1 picks a local pattern of matching length. SAVE maps it. Host SEL cues it.',11.2)
+
+    y = max(end,y+131)+13
+    s.screen('phrases',M+3,y+3,125)
+    top = s.section(x,y,w,'Phrases  /  Pass a turn','MEMORY ONLY')
+    end = s.para(x,top,w,'<b>K1</b> chooses YOUR TURN or INBOX. Turn <b>SELECT</b> to an action and tap <b>SEL</b>. '
+        '<b>SHARE</b> sends the selected phrase. During play, choose INBOX and <b>LISTEN</b> to hear it next cycle. <b>REPEAT</b> loops it; <b>ANSWER</b> captures a reply. '
+        '<b>REVOICE</b> uses your preset. <b>TRANSPOSE</b> follows Sa plus K2 (±24 semitones). <b>CLEAR</b> empties the selected source.',11.3)
+    end = s.para(x,end+6,w,'<b>Before leaving:</b> wait for the host’s <b>END</b>. Stay linked. Press HOME. In <b>stopped Compose</b>, match the cycle length. Return to Phrases, pick the source and choose <b>KEEP</b> to replace the live take or <b>LAYER</b> to add to it. Tap <b>SEL twice</b> within 3.5 s. Leave, then save your session (p. 6).',11.3,TEAL)
+    assert max(end,y+131) <= 794, end
+    s.finish_page()
+
+
 def verify_and_preview(output, review, bounds):
     if review:
         review.mkdir(parents=True, exist_ok=True)
     with fitz.open(output) as doc:
-        assert len(doc) == len(NAV) == 6
+        assert len(doc) == len(NAV) == 7
         assert [item[2] for item in doc.get_toc()] == list(range(1, len(doc)+1))
         fonts = {}
         texts = []
         sizes = set()
         for i, page in enumerate(doc):
             assert abs(page.rect.width - W) < 0.01 and abs(page.rect.height - H) < 0.01
-            targets = [link['page'] for link in page.get_links()]
-            assert targets[:len(doc)] == list(range(len(doc)))
+            links = page.get_links()
+            assert all(link['kind'] == fitz.LINK_GOTO and 0 <= link['page'] < len(doc) for link in links)
+            assert [link['page'] for link in links if link['from'].y0 >= 806] == list(range(len(doc)))
+            targets = [link['page'] for link in links if link['from'].y0 < 806]
             if not i:
-                assert len(targets)==len(doc)+8+14+2+24+1
-                assert set(targets[len(doc):]) == set(range(1,len(doc)))
+                assert len(targets)==8+14+2+24+1
+                assert set(targets) == set(range(1,len(doc)))
+            else:
+                refs = re.findall(r'\b(?:p\.|page) (\d+)\b', page.get_text())
+                assert targets == [int(ref)-1 for ref in refs], (i+1, targets, refs)
             for entry in page.get_fonts(full=True):
                 xref, ext, _, base, *_ = entry
                 assert xref and ext == "ttf", f"Font not embedded: {entry}"
@@ -601,12 +672,15 @@ def verify_and_preview(output, review, bounds):
             (4, ('ARM', 'DUB', 'pitch, patch and onset', 'whole pass', '1/8T', '24 PPQN',
                  '96 live notes', '96 bend points', 'Loop voice', 'SEL twice')),
             (6, ('Panel velocity', 'Fixed 100', 'Expression')),
+            (7, ('Ensemble', 'No audio streaming', '2-player rehearsal', 'Wi-Fi mode', 'four-character code', 'READY TO START', 'Lobby', 'Circle',
+                 'GUIDE', 'Practice', 'Signals', 'Sections', 'Phrases', 'MEMORY ONLY', 'active guest, PLAY leaves',
+                 'stopped Compose', 'KEEP', 'LAYER', 'SEL twice')),
         ]:
             for marker in markers:
                 assert marker in ' '.join(texts[page-1].split()), marker
         assert 'migration' not in content.lower() and 'backup' not in content.lower()
         for required in ('three slots', '3.5 seconds', 'Silent startup', 'Factory', 'Favorites', 'Legato'):
-            assert required in ' '.join(texts[-1].split()), required
+            assert required in ' '.join(texts[5].split()), required
         for required in ("MASTER", "ENV", "FILL", "90 ms", "last two counts", "Song Position Pointer", "±2", "Melakarta", "REC", "no MIDI output"):
             assert required in normalized, f"Missing coverage marker: {required}"
         assert len(fonts) == 3
@@ -616,7 +690,7 @@ def verify_and_preview(output, review, bounds):
         (review / "review.json").write_text(json.dumps({
             "pages": len(doc), "page_points": list(A4), "embedded_fonts_bytes": fonts,
             "text_sizes_pt": sorted(sizes), "smallest_label_pt": min(sizes),
-            "checks": ["A4 / 6 pages", "six navigation destinations per page", "embedded TTF fonts",
+            "checks": ["A4 / 7 pages", "seven navigation destinations per page", "embedded TTF fonts",
                        "text bounds", "Barlow glyph coverage", "required coverage markers",
                        "all released sound / pattern / named-scale entries", "no local paths in text or metadata"],
             "coverage": {
@@ -630,12 +704,15 @@ def verify_and_preview(output, review, bounds):
                             "Compose chords / ties / entry bends / gesture undo / drum mutes",
                             "Recording / count-in / grid / punch / correction / loop voice / erase / limits",
                             "MIDI input / expression / sustain / programs / clock / stopped SPP / loss",
-                             "Sessions / Favorites / Factory / Expression / panel velocity"],
+                             "Sessions / Favorites / Factory / Expression / panel velocity",
+                             "Ensemble / local rehearsal / optional Wi-Fi / cues / phrase handoff / sections"],
                 "source_audit": ["src/tala.c", "src/catalog.c", "src/ensemble.c", "src/screen.c",
                                  "src/modulation.h", "src/transport.c", "platform/device/app.c",
                                  "platform/device/panel.h", "platform/device/menu.h", "src/pages.h",
                                  "src/session.h", "src/expression.h", "src/recorder.h", "src/timeline.h",
-                                 "platform/device/gestures.h", "README.md"],
+                                 "platform/device/gestures.h", "src/courtyard.h", "src/group.h", "src/room.c",
+                                 "platform/device/conductor.h", "platform/device/ensemble_host.h",
+                                 "platform/device/radio.h", "web/rehearsal.html", "README.md"],
             },
             "content_boxes": bounds,
             "limitations": ["Source audit, not hardware validation", "Page PNGs require visual review"],
@@ -670,9 +747,12 @@ def main():
         docs.mkdir(exist_ok=True)
         fitz.Pixmap(fitz.csRGB, pix).save(docs / "compose.png")
     if args.import_screens:
-        for name in ('fill','live','drone','drums','fx','explore','expression','sessions','recording','backing','grid'):
+        for name in SCREENS:
+            if name == 'compose' and args.screen_source:
+                continue
             image=Image.open(args.import_screens / (name+'.png')).convert('RGB')
             assert image.size==(240,240)
+            image.info.clear()
             image.save(ROOT/'docs'/(name+'.png'))
     output = ROOT / "TALA-Cheat-Sheet.pdf"
     s = Sheet(output)
@@ -682,6 +762,7 @@ def main():
     recording(s)
     library(s, voices, patterns, choices)
     sessions(s)
+    ensemble(s)
     s.c.save()
     verify_and_preview(output, args.review, s.bounds)
 

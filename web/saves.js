@@ -33,19 +33,21 @@ function decode(raw){
   return store;
 }
 
-export function simulatorSaves(report){
+export function simulatorSaves(report,player=''){
+  // Use the same portable file format, but independent browser slots.
+  const storageKey=player?`${key}.rehearsal.${player}`:key;
   let store={}, baseline, damaged=false, restored=false;
   try{
-    baseline=localStorage.getItem(key);
+    baseline=localStorage.getItem(storageKey);
     if(baseline!==null)store=decode(baseline);
   }catch(e){
     damaged=true;
     report(`Cannot load browser saves: ${e.message} New saves stay in this tab. Download before leaving.`);
   }
   function write(raw){
-    if(localStorage.getItem(key)!==baseline)throw Error('Browser saves changed elsewhere. Reload before replacing them.');
-    localStorage.setItem(key,raw);
-    if(localStorage.getItem(key)!==raw)throw Error('Could not verify browser saves.');
+    if(localStorage.getItem(storageKey)!==baseline)throw Error('Browser saves changed elsewhere. Reload before replacing them.');
+    localStorage.setItem(storageKey,raw);
+    if(localStorage.getItem(storageKey)!==raw)throw Error('Could not verify browser saves.');
     baseline=raw;
   }
   return {

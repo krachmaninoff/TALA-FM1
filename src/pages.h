@@ -216,17 +216,29 @@ static void record_page(Pixel *p, const TalaView *v, const TalaMenu *m, Theme t)
     text(p,168,224,"HOME:EXIT",t.ink,1);
 }
 
+#include "courtyard.h"
+
 void tala_menu_draw(uint16_t *pixels, const TalaView *v, const TalaMenu *m) {
     static const char *const titles[] = {"EXPRESSION","SESSIONS","FAVORITES","FACTORY",
-                                          "MIX","TANPURA","SHRUTI","RECORD"};
+                                          "MIX","TANPURA","SHRUTI","RECORD",
+                                          "LOBBY","CIRCLE","SIGNALS","PHRASES","PRACTICE","SECTIONS"};
     static const char *const messages[] = {"","SAVED","FAILED","EMPTY SLOT","STOP FIRST",
                                            "PINNED: SAVE SESSION","LOADED","RELEASE KEYS FIRST","BUSY"};
-    if (!m || m->page < 1 || m->page > 8 || (m->page == 8 && v->mode != T_COMPOSE)) {
+    if (!m || m->page < 1 || m->page > 14 || (m->page == 8 && v->mode != T_COMPOSE)) {
         tala_draw(pixels,v);
         return;
     }
     Theme t = palette;
+    if (m->page == 9 && v->band.run && v->running && !m->band.request &&
+        !m->band.show_key && !m->band.confirm) {
+        band_stage(pixels,v,&m->band);
+        return;
+    }
     page_heading(pixels,titles[m->page-1],t);
+    if (m->page >= 9) {
+        courtyard(pixels,v,m->page,&m->band);
+        return;
+    }
     if (m->page == 8) {
         record_page(pixels,v,m,t);
         return;

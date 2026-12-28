@@ -5,20 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#211522">
   <meta name="description" content="Play TĀLA for M-VAVE FM-1 in your browser. Shruti box, tanpura drones, tabla and thirteen melodic instruments.">
-  <title>TĀLA · FM-1 browser instrument</title>
+  <title>TĀLA v1.3 · FM-1 browser instrument</title>
   <link rel="icon" href="title.png">
   <link rel="stylesheet" href="style.css?v=__BUILD__">
 </head>
 <body>
   <header class="masthead">
     <h1><img src="logo.png" alt="TĀLA" width="157" height="58"></h1>
-    <nav aria-label="Resources"><a href="#map">Key map</a><a href="TALA-Cheat-Sheet.pdf">Guide <span>↗</span></a><a href="https://github.com/krachmaninoff/TALA-FM1/releases/latest">Firmware <span>↗</span></a></nav>
+    <nav aria-label="Resources"><a href="rehearsal.html" class="duet">2-player rehearsal</a><a href="#map">Key map</a><a href="TALA-Cheat-Sheet.pdf">Guide <span>↗</span></a></nav>
     <button id="start" class="primary">Enable sound</button>
   </header>
   <main>
     <div id="notices"><p id="status" role="status"></p><p id="storage-error" role="alert"></p></div>
     <section class="instrument" aria-label="Interactive M-VAVE FM-1">
-      <div class="instrument-top"><span>TĀLA <span class="muted">v1.2</span></span><span id="engine-status"><i></i> LOADING</span></div>
+      <div class="instrument-top"><span>TĀLA <span class="muted">v1.3</span></span><span id="engine-status"><i></i> LOADING</span></div>
       <div class="device" id="device">
         <svg id="panel" viewBox="0 0 1060 640" aria-label="FM-1 line drawing with playable keys and controls"></svg>
         <div class="lcd"><button id="screen-zoom" aria-label="Enlarge the live instrument screen"><canvas id="screen" width="240" height="240" aria-label="Live TĀLA instrument display"></canvas></button><span class="model">M-VAVE FM-1</span></div>
@@ -46,7 +46,7 @@
     </section>
     <p class="session-note">Source-built simulator · The same C sound engine and 240 × 240 display. Saves are local to this site and browser. Download a backup before clearing site data. Changing tabs silences the instrument; nothing is sent to an FM-1.</p>
   </main>
-  <footer><span>TĀLA <span class="muted">/</span> MADE FOR THE M-VAVE FM-1</span><div><a href="https://github.com/krachmaninoff/TALA-FM1">Source</a><a href="LICENSE">MPL-2.0</a><a href="fm1-base-NOTICE.txt">fm1-base</a><a href="Barlow-OFL.txt">Typeface</a></div></footer>
+  <footer><span>TĀLA <span class="muted">/</span> MADE FOR THE M-VAVE FM-1</span><div><a href="LICENSE">MPL-2.0</a><a href="fm1-base-NOTICE.txt">fm1-base</a><a href="Barlow-OFL.txt">Typeface</a></div></footer>
   <dialog id="large-screen"><button id="close-screen" aria-label="Close enlarged screen">Close</button><canvas width="240" height="240" aria-label="Enlarged live TĀLA display"></canvas><p>Use your keyboard or MIDI. Escape silences the instrument and closes this view.</p></dialog>
   <script type="module" src="app.js?v=__BUILD__"></script>
 </body>

@@ -1,6 +1,8 @@
 /* Silent title choreography. The caller owns elapsed time, skip and timeout. */
 static int title_abs(int n) { return n < 0 ? -n : n; }
 
+/* Leave a scan-out margin after the last letter settles on slower panels. */
+enum { TITLE_STAGGER_MS=175, TITLE_LIFT_MS=480 };
 static void title_word(Pixel *p, int ms) {
     /* Title face + extrusion, including the independent macron. Lift from
        behind the horizon. Copy bottom first so the sprite is its own source. */
@@ -8,8 +10,8 @@ static void title_word(Pixel *p, int ms) {
     static const unsigned char lift[] = {56,43,32,22,14,8,4,1,0,0,1,1};
     int crossbar = 0;
     for (int i=0; i<4; ++i) {
-        int age = ms-210*i;
-        if (age >= 480) continue;
+        int age = ms-TITLE_STAGGER_MS*i;
+        if (age >= TITLE_LIFT_MS) continue;
         int dy = lift[age < 0 ? 0 : age/40];
         int top = i==1 ? 35 : 43;
         if (dy==0) continue;
@@ -166,7 +168,7 @@ static void tala_title(Pixel *p, int ms) {
     title_lamp(p,26,ms/80);
     title_lamp(p,213,ms/80+5);
     title_night(p,ms);
-    if (ms>=3*210+480) title_version(p);
+    if (ms>=3*TITLE_STAGGER_MS+TITLE_LIFT_MS) title_version(p);
     title_pluck(p,ms);
     title_beat(p,146,145,ms%960,0);
     title_beat(p,186,133,(ms+480)%960,1);

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT/'build'
 TC = BUILD/'pi32tool'
 SDK = BUILD/'tala-sdk'
-UNITS = ('tala','catalog','ensemble','transport','screen','display','ingress','runtime')
+UNITS = ('tala','catalog','ensemble','transport','screen','display','ingress','runtime','room','exchange')
 
 
 def git(repo, *args, stdout=subprocess.PIPE):
@@ -70,7 +70,7 @@ def identity(version):
     return 'FM-1_8252' + ''.join(part.zfill(2) for part in version.split('.'))
 
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 
 
 def stage(dest, version=VERSION):
@@ -145,7 +145,9 @@ def linux_toolchain(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', default=VERSION, metavar='X.Y.Z')
-    version = parser.parse_args().release
+    parser.add_argument('--ensemble', action='store_true', help='experimental Wi-Fi AP/station build')
+    args = parser.parse_args()
+    version = args.release
     expected = identity(version)
     base = BUILD/'fm1-base'
     bsp = base / "bsp"
@@ -175,6 +177,10 @@ def main():
         prepare_fastmath(root)
         app = root/'tala'
         stage(app,version)
+        if args.ensemble:
+            conf=app/'fm1.toml'
+            profile=conf.read_text(encoding='utf8').replace('ble = false','ble = true\nble_stack = "own"').replace('wifi = false','wifi = true\nwifi_stack = "own"\nwifi_ap = true')
+            conf.write_text(profile+'\nram_layout = "packed"\nunity_opt = "z"\n',encoding='utf8')
         env = {k:v for k,v in os.environ.items() if not k.startswith(('FM1','GIT_','JIELI_','AC79_'))}
         env.update(PYTHONUTF8='1',GIT_CEILING_DIRECTORIES=str(root.parent))
         if os.name == 'nt':
