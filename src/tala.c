@@ -631,6 +631,7 @@ static void pad(int bol,int velocity)
 void tala_key(int key,int vel)
 {
     if ((unsigned)key>127 || (unsigned)vel>127) return;
+    if (vel && !group_live()) return;
     TalaView *v=&s.v;
     int i=key-53;
     if (vel) {
@@ -833,6 +834,7 @@ void tala_midi(int port,int status,int a,int b,uint32_t us)
     switch (status&0xf0) {
     case 0x80: case 0x90: {
         int velocity=(status&0xf0)==0x80 ? 0:b;
+        if (velocity && !group_live()) return;
         note(ch,a,velocity);
         if (s.v.mode==T_COMPOSE && velocity) take_input(ch,a,a,velocity);
         break;

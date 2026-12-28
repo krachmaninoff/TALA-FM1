@@ -78,78 +78,97 @@ static void phase(unsigned num,unsigned den,unsigned block)
 /* At 44100/210 the pulse interval is exactly 525 frames. */
 enum { PULSE=525, CYCLE=168*PULSE };
 
-/* Compare the two handoff attacks with the same passage played straight.
-   Include the backing interpolator and effects, not just the bol display. */
-static void pickup(void)
+static double peak(const int32_t *audio,unsigned frames)
+{
+    double level=0;
+    for (unsigned i=0;i<2*frames;i++) level=fmax(level,fabs(audio[i]/8388608.));
+    return level;
+}
+
+static void same_audio(const int32_t *actual,const int32_t *expected,unsigned frames)
+{
+    for (unsigned i=0;i<2*frames;i++) if (actual[i]!=expected[i]) {
+        fprintf(stderr,"cycle %u, frame %u (pulse %u), channel %u: %d != %d\n",
+                s.v.band.cycle,i/2,i/2/PULSE,i%2,actual[i],expected[i]);
+        assert(actual[i]==expected[i]);
+    }
+}
+
+/* Ordinary PLAY is the reference, independent of all ensemble styles. */
+static void straight(BandScore score)
+{
+    tala_init(44100,1);
+    tala_control(T_K3,score.bpm-s.v.bpm);tala_control(T_K1,score.sa-s.v.sa);
+    tala_control(T_TUNE,score.tuning);tala_control(T_SCALE,score.scale);
+    assert(s.v.pattern==score.pattern && s.v.tuning==score.tuning);
+    tala_control(T_PLAY,1);
+}
+
+static void tabla(void)
 {
     enum { LAST=24*PULSE, SLOT=6*PULSE };
-    static int32_t plain[2*LAST],trade[2*LAST],local[2*LAST];
+    static int32_t plain[4*CYCLE],local[2*CYCLE];
     BandPlan p=plan();
-    tala_init(44100,1);
-    p.score.span=2;submit(&p);render(CYCLE-LAST);
-    tala_render(plain,LAST,4096);
-    assert(s.last_hit==156*PULSE && s.v.band.next==0);
-    render(150*PULSE+1);
-    assert(s.v.band.next==1 && s.v.bol==T_TA && s.last_hit==CYCLE+150*PULSE);
+    straight(p.score);
+    tala_render(plain,2*CYCLE,4096);
+    assert(s.last_hit==CYCLE+156*PULSE && !s.v.fill);
 
-    tala_init(44100,1);
-    p.score.span=1;submit(&p);render(CYCLE-LAST);
-    const int bols[]={T_NA,T_TA,T_KE,T_NA};
-    for (int i=0;i<4;i++) {
-        unsigned edge=(144+6*i)*PULSE;
-        assert(s.frames==edge && s.last_hit<edge);
-        tala_render(trade+2*i*SLOT,1,4096);
-        assert(s.last_hit==edge && s.v.bol==bols[i] && !s.v.fill);
-        tala_render(trade+2*i*SLOT+2,SLOT-1,4096);
-        assert(s.last_hit==edge);
-    }
-    assert(!memcmp(plain,trade,2*SLOT*sizeof *plain));
-    double peak=0;
-    for (int i=0;i<2*LAST;i++) peak=fmax(peak,fabs(trade[i]/8388608.));
-    assert(peak<.5 && !s.v.clips);
-    for (int i=1;i<=3;i+=2) {
-        double energy=0;
-        for (int j=2*i*SLOT;j<2*i*SLOT+1024;j++) {
-            double x=(trade[j]-plain[j])/8388608.;
-            energy+=x*x;
+    /* Compare continuous stereo PCM, tails included, through A -> B -> A.
+       Also check a two-cycle span with just one change at the end. */
+    for (int span=1;span<=2;span++) {
+        tala_init(44100,1);p.score.span=span;submit(&p);
+        for (int lap=0;lap<2;lap++) {
+            tala_render(local,CYCLE,4096);
+            same_audio(local,plain+2*lap*CYCLE,CYCLE);
+            assert(s.v.band.leader==lap/span && s.v.band.next==((lap+1)/span)%2);
+            assert(s.last_hit==lap*CYCLE+156*PULSE && s.v.bol==T_KE && !s.v.fill);
+            double level=peak(local+2*(CYCLE-LAST),LAST);
+            assert(level>.01 && level<.5 && !s.v.clips);
         }
-        double rms=sqrt(energy/1024);
-        printf("Rupak +%d: 512-frame difference RMS %.5f, final count peak %.5f\n",6*i,rms,peak);
-        assert(rms>.006 && rms<.15);
+        render(1);
+        assert(s.v.band.leader==(span==2) && s.v.band.recording==(span==1) && !s.v.band.notes);
+        assert(s.last_hit==2*CYCLE && s.v.bol==T_TIN);
     }
-    render(1);
-    assert(s.v.band.leader==1 && !s.v.band.recording && !s.v.band.notes);
-    assert(s.last_hit==CYCLE && s.v.bol==T_TIN);
 
     /* A guest hears the identical part only by delegation or explicit guide. */
-    p.role=BAND_GUEST;p.seat=1;
+    p=plan();p.role=BAND_GUEST;p.seat=1;
     for (int i=0;i<3;i++) {
         tala_init(44100,1);
         p.score.tabla=i==2;
-        assert(tala_band_submit(&p,sections,i==1,1));render(CYCLE-LAST);
-        tala_render(local,LAST,4096);
+        assert(tala_band_submit(&p,sections,i==1,1));
+        tala_render(local,CYCLE,4096);
         assert(s.v.band.tabla==p.score.tabla);
-        if (i) assert(!memcmp(trade,local,sizeof local));
-        else for (int j=0;j<2*LAST;j++) assert(!local[j]);
+        if (i) assert(!memcmp(plain,local,sizeof local));
+        else assert(!peak(local,CYCLE));
     }
-    /* Lease expires precisely on the open Na. No scheduled tail escapes. */
+    /* Lease expires six pulses before sam. No scheduled tail escapes. */
     tala_init(44100,1);p.leased=1;p.lease=162*PULSE;
     submit(&p);render(p.lease);assert(s.last_hit==156*PULSE);
     tala_render(local,SLOT,4096);
     assert(tala_band_cancelled() && !s.v.band.run && !s.v.band.recording && !s.v.band.bed_on);
     for (int j=0;j<2*SLOT;j++) assert(!local[j]);
 
-    /* A cued fill already plays all four slots. Compare with a style
-       without lead changes to catch doubled hits with identical bol IDs. */
+    /* Only a cued fill plays all eight slots. Check exact attacks and
+       compare with ordinary FILL to catch doubled hits with identical IDs. */
+    const int bols[]={T_DHIN,T_NA,T_KE,T_TA,T_NA,T_TA,T_KE,T_NA};
+    straight(p.score);tala_control(T_FILL,1);tala_render(plain,2*CYCLE,4096);
     p=plan();p.cue=CUE_FILL;p.at=1;p.next_players=p.players;
     for (int i=0;i<2;i++) {
         tala_init(44100,1);
         p.score.style=i ? BAND_TRADE:BAND_FREE;p.next=p.score;
-        submit(&p);render(CYCLE-LAST);assert(s.v.fill);
-        tala_render(i ? trade:plain,LAST,4096);
-        assert(s.last_hit==162*PULSE && s.v.bol==T_NA);
+        submit(&p);tala_render(local,120*PULSE,4096);assert(s.v.fill);
+        for (int j=0;j<8;j++) {
+            unsigned edge=(120+6*j)*PULSE;
+            assert(s.frames==edge && s.last_hit<edge);
+            tala_render(local+2*edge,1,4096);
+            assert(s.last_hit==edge && s.v.bol==bols[j]);
+            tala_render(local+2*edge+2,SLOT-1,4096);assert(s.last_hit==edge);
+        }
+        same_audio(local,plain,CYCLE);
+        tala_render(local,1,4096);assert(!s.v.fill && s.last_hit==CYCLE && s.v.bol==T_TIN);
+        tala_render(local+2,CYCLE-1,4096);
+        same_audio(local,plain+2*CYCLE,CYCLE);
     }
-    assert(!memcmp(trade,plain,sizeof trade));
 
     /* Even the sam-only exercise must respect the local drum fader. */
     tala_init(44100,1);tala_control(T_K4,-100);
@@ -158,7 +177,7 @@ static void pickup(void)
     for (int j=0;j<2*LAST;j++) assert(!local[j]);
 }
 
-static void pickup_gates(void)
+static void tabla_gates(void)
 {
     const int conflict[]={CUE_FILL,CUE_BREAK,CUE_SOLO,CUE_END,CUE_SECTION,CUE_SET,CUE_JOIN};
     for (unsigned i=0;i<sizeof conflict/sizeof *conflict;i++) {
@@ -250,7 +269,7 @@ static void swaps(void)
         assert(!s.v.band.next && !s.v.band.recording);
         p.at=2;p.cue=CUE_SWAP;p.target=2;p.next_players=p.players;
         submit(&p);render(78*PULSE);
-        assert(s.v.band.next==2 && (s.last_hit==s.frames-1)==!complete);
+        assert(s.v.band.next==2 && s.last_hit==156*PULSE && !s.v.fill);
         render(6*PULSE);
         assert(s.v.band.leader==2 && s.v.band.recording && !s.v.band.next);
         render(CYCLE/2);
@@ -323,6 +342,116 @@ static int phrase(int action,const BandPhrase *in,BandPhrase *out)
     return result;
 }
 
+/* No backing or automatic capture: the only possible sound is the local
+   attack. Keep the drum fader up so a split-pad leak is audible too. */
+static void live(int seat,int style,int span)
+{
+    tala_init(44100,1);tala_control(T_MODE,T_LIVE);tala_control(T_ACK,1);
+    assert(s.v.split);
+    BandPlan p=plan();p.seat=seat;p.role=seat ? BAND_GUEST:BAND_HOST;
+    p.score.style=style;p.score.span=span;p.score.tabla=BAND_NONE;
+    assert(tala_band_submit(&p,sections,0,0));render(1);
+}
+
+static void attacks(void)
+{
+    const struct { int style,span,offset,leader; } cases[]={
+        {BAND_TRADE,1,0,0},{BAND_TRADE,1,CYCLE,1},
+        {BAND_TRADE,2,CYCLE,0},{BAND_TRADE,2,2*CYCLE,1},
+        {BAND_COMPLETE,1,0,0},{BAND_COMPLETE,1,CYCLE/2,1},
+        {BAND_FREE,1,0,BAND_NONE},{BAND_DRONE,1,0,BAND_NONE},
+        {BAND_ARRANGE,1,0,BAND_NONE}
+    };
+    enum { PANEL_KEY, MIDI_KEY, SPLIT_PAD, WINDOW=2048 };
+    int32_t audio[2*WINDOW];
+    for (unsigned i=0;i<sizeof cases/sizeof *cases;i++)
+    for (int seat=0;seat<2;seat++) for (int input=PANEL_KEY;input<=SPLIT_PAD;input++) {
+        live(seat,cases[i].style,cases[i].span);render(cases[i].offset);
+        assert(s.v.band.leader==cases[i].leader && !s.v.band.recording);
+        int allowed=cases[i].leader==BAND_NONE || cases[i].leader==seat;
+        int key=input==SPLIT_PAD ? 53:64;
+        if (input==MIDI_KEY) tala_midi(1,0x93,key,110,0);
+        else tala_key(key,110);
+        tala_render(audio,WINDOW,4096);
+        double level=peak(audio,WINDOW);
+        int ok=allowed ? level>.005 : level==0;
+        if (!ok)
+            fprintf(stderr,"style %d span %d leader %d seat %d input %d peak %.6f\n",
+                    cases[i].style,cases[i].span,cases[i].leader,seat,input,level);
+        assert(ok);
+        assert(s.held==(unsigned)(allowed && input!=SPLIT_PAD));
+        assert(s.v.pad==(allowed && input==SPLIT_PAD ? T_TIN:T_REST));
+        if (input==MIDI_KEY) tala_midi(1,0x83,key,0,0);
+        else tala_key(key,0);
+        assert(!s.held && s.v.note==-1);
+    }
+}
+
+/* Losing lead must sound exactly like releasing all keys and the pedal
+   on the boundary. Natural release tails are not stuck gates. */
+static void releases(void)
+{
+    enum { TAIL=32*PULSE };
+    static int32_t manual[2*TAIL],handover[2*TAIL];
+    for (int complete=0;complete<=1;complete++) for (int seat=0;seat<2;seat++) {
+        for (int automatic=0;automatic<=1;automatic++) {
+            int turn=complete ? CYCLE/2:2*CYCLE;
+            live(seat,complete ? BAND_COMPLETE:BAND_TRADE,2);render(seat*turn);
+            assert(s.v.band.leader==seat);
+            tala_key(64,100);tala_midi(0,0x90,60,95,0);
+            tala_midi(1,0xb3,64,127,0);tala_midi(1,0x93,67,90,0);
+            render(4*PULSE);tala_midi(1,0x83,67,0,0);
+            render(turn-4*PULSE-1);
+            assert(s.v.band.leader==seat && s.held==3 && s.down[2].sustained);
+            if (!automatic) {
+                tala_key(64,0);tala_midi(0,0x80,60,0,0);tala_midi(1,0xb3,64,0,0);
+            }
+            int32_t *audio=automatic ? handover:manual;
+            tala_render(audio,1,4096);
+            assert(s.v.band.leader==1-seat && !s.held && s.v.note==-1);
+            tala_render(audio+2,TAIL-1,4096);
+        }
+        assert(peak(manual,TAIL)>.005 && !memcmp(manual,handover,sizeof manual));
+        /* Physical releases arrive late. The next turn can play and stop. */
+        tala_key(64,0);tala_midi(0,0x80,60,0,0);tala_midi(1,0xb3,64,0,0);
+        render((complete ? CYCLE/2:2*CYCLE)-TAIL+1);
+        assert(s.v.band.leader==seat && !s.held);
+        tala_midi(1,0x93,67,90,0);assert(s.held==1);
+        tala_midi(1,0x93,67,0,0);assert(!s.held);
+    }
+}
+
+static void answer(void)
+{
+    BandPhrase q;
+    live(1,BAND_REPEAT,4);
+    assert(phrase(PH_ANSWER,NULL,NULL)==9);
+    for (int lap=1;lap<=4;lap++) {
+        assert(s.v.band.cycle==(unsigned)lap && !s.v.band.leader && !s.v.band.recording);
+        tala_midi(0,0x90,60,100,0);tala_midi(0,0x80,60,0,0);
+        render(lap==1 ? CYCLE-1:CYCLE);
+        assert(!s.v.band.notes);
+    }
+    assert(s.v.band.leader==1 && s.v.band.recording);
+    tala_midi(0,0x90,64,100,0);render(7*PULSE);tala_midi(0,0x80,64,0,0);
+    render(CYCLE-7*PULSE);
+    assert(s.v.band.leader==1 && !s.v.band.recording && s.v.band.notes==1);
+    assert(phrase(PH_SHARE,NULL,&q)==11 && q.take.n==1);
+    TalaEvent e=q.take.events[0];
+    assert(e.pitch==64 && !e.at && e.len==7);
+
+    /* A guest's next eligible half starts within this very cycle. */
+    live(1,BAND_COMPLETE,1);
+    assert(phrase(PH_ANSWER,NULL,NULL)==9);
+    render(CYCLE/2-2);assert(!s.v.band.recording && !s.v.band.leader);
+    render(1);assert(s.v.band.recording && s.v.band.leader==1);
+    tala_key(64,100);render(CYCLE/2);
+    assert(!s.v.band.recording && !s.v.band.leader && !s.held);
+    assert(phrase(PH_SHARE,NULL,&q)==11 && q.take.n==1);
+    e=q.take.events[0];assert(e.at==84 && e.len==84);
+    render(CYCLE/2-1);assert(s.v.band.leader==1 && !s.v.band.recording);
+}
+
 static void turns(void)
 {
     tala_init(44100,1);tala_control(T_MODE,T_COMPOSE);
@@ -338,7 +467,7 @@ static void turns(void)
     assert(first.take.n==1 && e->at==5 && e->len==7 && e->vel==87 && e->pitch==60);
     assert(first.take.bends==2 && take_value(&first.take,6)==200 && !take_value(&first.take,13));
     assert(first.sa==51 && first.tuning==-12 && !first.pattern);
-    tala_key(60,77);tala_key(60,0); /* off turn: monitor only */
+    tala_key(60,77);tala_key(60,0); /* off turn: ignored */
     render(CYCLE-1);assert(!s.v.band.leader && s.v.band.cycle==3);
     assert(phrase(PH_SHARE,NULL,&second)==11 && second.take.events[0].vel==87);
     render(165*PULSE-1);tala_midi(0,0x90,60,99,0);
@@ -411,13 +540,6 @@ static void practice(void)
         render(CYCLE-1);assert(s.v.band.next==2);
         render(CYCLE/2);assert(s.v.band.leader==2);
     }
-    tala_init(44100,1);
-    BandPlan p=plan();p.score.style=BAND_REPEAT;p.score.span=4;p.seat=1;
-    assert(tala_band_submit(&p,sections,0,0));render(1);
-    assert(phrase(PH_ANSWER,NULL,NULL)==9);
-    render(CYCLE-1);tala_midi(0,0x90,64,100,0);render(CYCLE);
-    assert(s.v.band.notes==1 && !s.v.band.leader);
-    render(2*CYCLE);assert(s.v.band.leader==1 && !band.recording);
 }
 
 static void protects_edits(void)
@@ -452,7 +574,8 @@ static void watchdog(void)
 
 int main(void)
 {
-    pickup();pickup_gates();swaps();
+    attacks();releases();answer();
+    tabla();tabla_gates();swaps();
     watchdog();practice();protects_edits();
     delayed();
     const unsigned blocks[]={1,37,128,255,256,701};

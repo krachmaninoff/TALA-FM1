@@ -219,7 +219,7 @@ static void band_stage(Pixel *p, const TalaView *v, const BandPanel *b) {
     const char *title = lead ? (answer ? "ANSWER" : "YOUR TURN") :
                         a->leader == BAND_NONE ? "FREE PLAY" : "LISTEN";
     const char *hint = lead ? "PLAY A PHRASE ON THE KEYS" : a->leader == BAND_NONE ? "PLAY TOGETHER" :
-                       a->next == a->seat ? "GET READY TO ANSWER" : "FOLLOW THE LEAD";
+                       a->next == a->seat ? "KEYS MUTED - YOU ARE NEXT" : "KEYS MUTED - FOLLOW THE LEAD";
     if (answer) hint = "PLAY YOUR REPLY ON THE KEYS";
     if (lead && a->style == BAND_COMPLETE && a->next != a->leader && a->cue != CUE_SWAP)
         hint = answer ? "FINISH THE PHRASE" : "PLAY THE FIRST HALF";

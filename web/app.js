@@ -210,7 +210,7 @@ function ensembleMap(s){
   switch(s[17]){
     case 9: return s[86] && !(host && s[68]) ? {
       select:'Stage',sel:'Pass lead on sam',save:'Twice: leave',env:'—',
-      help:`${s[91]===255?'Free play':s[91]===s[51]?'Your turn':'Listen to '+seatName(s[91])} · ${s[92]===255?'Open':seatName(s[92])+' next'} · Tap ] for a fill. Home returns to the instrument.`
+      help:`${s[91]===255?'Free play':s[91]===s[51]?'Your turn':'Keys muted · Listen to '+seatName(s[91])} · ${s[92]===255?'Open':seatName(s[92])+' next'} · Tap ] for a fill. Home returns to the instrument.`
     } : s[50] ? {
       select:`Seat · ${seatName(s[55])}`,sel:host?'Approve seat':'—',save:'Twice: leave',env:host?'Twice: remove':'—',
       help:host?'Select a requesting seat, then SEL to pair.':'Wait for approval, then PLAY to ready.'

@@ -67,6 +67,13 @@ int tala_phrase_result(BandPhrase *out)
 
 static int group_linked(void) { return band.current.plan.role!=BAND_OFF; }
 static int group_playing(void) { return s.v.band.run && s.v.running; }
+/* Gate the player's attacks, never the assigned accompaniment, received
+   phrases or transport. Free, Drone and Arrange have no designated lead. */
+static int group_live(void)
+{
+    const BandPlaying *a=&s.v.band;
+    return !group_playing() || a->leader==BAND_NONE || a->leader==a->seat;
+}
 static int group_drone(void)
 {
     if (!group_playing()) return s.v.drone;
@@ -285,6 +292,21 @@ static void group_settings(BandScore score,int pattern)
     v->pending=0;
 }
 
+/* Finish the old capture first. A held key must not keep playing through
+   LISTEN or retrigger on a later turn. Release tails are part of the sound. */
+static void group_turn(void)
+{
+    if (!group_live()) {
+        while (s.held) remove_note(s.held-1);
+        memset(s.pedal,0,sizeof s.pedal);
+        s.v.latch_count=s.v.latch_mask=s.v.pad=0;
+        if (s.v.mode==T_EXPLORE) {clear_arp();release_sequence();}
+    } else if (!band.rest && (band.answer || band.current.capture)) {
+        group_begin_turn();
+        band.answer=0;
+    }
+}
+
 static int group_sam(uint32_t cycle,uint64_t pulse)
 {
     BandPlaying *a=&s.v.band;
@@ -322,37 +344,13 @@ static int group_sam(uint32_t cycle,uint64_t pulse)
     band.split_turn=a->style==BAND_COMPLETE && band.solo<0 && !swap;
     if (band.split_turn) a->leader=0;
     a->next=group_next();
-    if (!band.rest && (band.answer || (band.current.capture && (a->leader==a->seat || a->leader==BAND_NONE)))) {
-        group_begin_turn();
-        /* Explicit ANSWER records a full cycle, independent of leadership. */
-        if (band.answer && band.split_turn) band.split_turn=2;
-        band.answer=0;
-    }
+    group_turn();
     if (band.preview_next || band.repeat) {
         if (tala_scores[band.preview.pattern].grid.counts==s.v.count) band.previewing=1;
         else {band.repeat=0;a->warning=1;}
         band.preview_next=0;
     }
     config();return 1;
-}
-
-/* Leave the written last count and its half-count response in place.
-   A closed Ta then an open Na lead into the new player's unaltered sam.
-   These two slots are otherwise empty; the regular fill owns them first. */
-static void group_pickup(int tick)
-{
-    TalaView *v=&s.v;
-    const BandPlaying *a=&v->band;
-    const BandPlan *p=&band.current.plan;
-    int left=take_period()-tick;
-    if ((left!=18 && left!=6) || v->fill || !v->mix || a->leader==a->next ||
-        a->leader>=BAND_SEATS || !(a->players&(1u<<a->leader))) return;
-    if (p->at==a->cycle+1 && p->cue && p->cue!=CUE_SWAP) return;
-    int beat=v->count-1;
-    if ((v->muted&(1<<beat)) || !group_drum(beat,24-left)) return;
-    v->bol=left==18 ? T_TA:T_NA;
-    ens_hit(v->bol,tala_scores[v->pattern].velocity[beat]*(left==18 ? .72f:.92f)/127.f);
-    s.last_hit=s.frames;s.struck=1;
 }
 
 static void group_tick(int tick)
@@ -362,12 +360,11 @@ static void group_tick(int tick)
     if (band.split_turn && tick==take_period()/2) {
         a->leader=group_leader(1+2*((a->cycle-1)/band.score.span));
         a->next=group_next();
-        if (band.split_turn==1 && a->leader) {
+        if (a->leader) {
             group_finish_turn(tick);
-            if (!band.rest && band.current.capture && a->leader==a->seat) group_begin_turn();
+            group_turn();
         }
     }
-    if (a->style==BAND_TRADE) group_pickup(tick);
     if (band.recording) {
         TalaTake *t=&band.working.take;
         int bend=record_bend();
@@ -416,6 +413,11 @@ static void group_consume(void)
             a->players=crossed ? p->next_players:p->players;
             a->tabla=band.score.tabla=score->tabla;a->drone=band.score.drone=score->drone;
             if (band.solo>=0 && !(a->players&(1u<<band.solo))) band.solo=-1;
+            /* Don't leave all remaining keyboards locked behind an absent seat. */
+            if (a->leader<BAND_SEATS && !(a->players&(1u<<a->leader))) {
+                a->leader=0;
+                group_turn();
+            }
             a->next=group_next();
         }
         if (!p->role) {
