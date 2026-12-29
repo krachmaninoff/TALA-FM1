@@ -3,6 +3,7 @@
   "kinds": ["other"],
   "image": "art/title.png",
   "play": "https://krachmaninoff.github.io/TALA-FM1/",
+  "video": "https://krachmaninoff.github.io/TALA-FM1/TALA-Demo.mp4",
   "cheat": "https://raw.githubusercontent.com/krachmaninoff/TALA-FM1/main/TALA-Cheat-Sheet.pdf",
   "verify": "hub-f3eec13d",
   "sounds": "own: original synthesis and code-generated wavetables; no third-party recordings or sample banks"
